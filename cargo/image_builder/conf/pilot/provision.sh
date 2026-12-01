@@ -2,7 +2,9 @@
 # Runs over SSH on an Atlas VM. Its exit status is the build's, so no status file. Base
 # starts from bare Ubuntu and builds the bench, Site starts from Base and adds a bare site,
 # and Apps starts from Site and installs one signup app on the site.
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails without printing, such as `grep -q`, names itself in the build log.
+trap 'echo "provision.sh failed at line $LINENO: $BASH_COMMAND (exit $?)" >&2' ERR
 
 export DEBIAN_FRONTEND=noninteractive
 : "${VERSION:?VERSION is required}"
