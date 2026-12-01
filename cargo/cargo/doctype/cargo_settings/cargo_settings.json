@@ -42,6 +42,7 @@
   "build_machine_disk_gb",
   "build_machine_cpu",
   "build_machine_memory",
+  "keep_failed_build_machines",
   "placement_tab",
   "storage_node_placement_section",
   "storage_node_spread",
@@ -229,6 +230,13 @@
    "reqd": 1
   },
   {
+   "default": "0",
+   "description": "Leave a failed build's machine running to debug it. Turning this off terminates the kept machines within an hour.",
+   "fieldname": "keep_failed_build_machines",
+   "fieldtype": "Check",
+   "label": "Keep Failed Build Machines"
+  },
+  {
    "default": "3",
    "description": "How often the scheduler restarts a failed Pilot Image before it leaves it Failed. Set Automatic Retries on the image lets the scheduler try it again.",
    "fieldname": "max_auto_retry_count",
@@ -379,7 +387,11 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
+<<<<<<< HEAD
  "modified": "2026-11-20 12:00:00.000000",
+=======
+ "modified": "2026-12-01 12:00:00.000000",
+>>>>>>> 9cb9d46 (feat(build): Keep failed build machines to debug them)
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",

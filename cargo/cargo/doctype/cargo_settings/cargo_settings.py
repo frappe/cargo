@@ -38,6 +38,7 @@ class CargoSettings(Document):
 		frappe_branches: DF.Table[FrappeBranch]
 		is_letsencrypt_staging: DF.Check
 		jwks_url: DF.Data
+		keep_failed_build_machines: DF.Check
 		last_repository_refresh: DF.Datetime | None
 		letsencrypt_account_key: DF.Password | None
 		letsencrypt_email: DF.Data | None

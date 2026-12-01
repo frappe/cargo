@@ -14,6 +14,7 @@ from frappe.tests import IntegrationTestCase
 
 from cargo.atlas_client import AtlasError, AtlasNotFound
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
+from cargo.image_builder.doctype.build_machine import terminate_kept_build_machines
 from cargo.image_builder.doctype.pilot_image.apps import (
 	AppRelease,
 	get_assets_url,
@@ -494,6 +495,49 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		self.assertEqual(image.status, "Failed")
 		release_build_machine.assert_called_once()
 		delete_atlas_image.assert_called_once()
+
+	def test_a_failed_build_keeps_its_machine_while_settings_keep_them(self):
+		frappe.db.set_single_value("Cargo Settings", "keep_failed_build_machines", 1)
+		image = self.image(status="Building")
+		pipeline = frappe.get_doc("Pipeline", self.pipeline(image, "Failure"))
+
+		with (
+			patch.object(MachineDoc, "terminate") as terminate,
+			patch.object(PilotImage, "delete_atlas_image"),
+			patch.object(PilotImage, "request_build_machine") as request_build_machine,
+		):
+			image.on_pipeline_failure(pipeline)
+			image.restart_build()
+
+		request_build_machine.assert_called_once()
+		terminate.assert_not_called()
+
+	def test_kept_build_machines_are_terminated_once_settings_stop_keeping_them(self):
+		failed = self.image(status="Failed")
+		building = self.image(status="Building")
+		restarted = self.image(status="Building")
+		left_behind = self.machine(restarted)
+		terminated = []
+
+		ours = {failed.machine, building.machine, restarted.machine, left_behind}
+
+		with (
+			patch.object(
+				MachineDoc,
+				"terminate",
+				autospec=True,
+				side_effect=lambda machine: terminated.append(machine.name),
+			),
+			patch("frappe.db.commit"),
+		):
+			frappe.db.set_single_value("Cargo Settings", "keep_failed_build_machines", 1)
+			terminate_kept_build_machines()
+			self.assertEqual(terminated, [])
+
+			frappe.db.set_single_value("Cargo Settings", "keep_failed_build_machines", 0)
+			terminate_kept_build_machines()
+
+		self.assertCountEqual(ours.intersection(terminated), [failed.machine, left_behind])
 
 	def test_a_finished_build_releases_its_machine(self):
 		image = self.image(status="Snapshotting")
