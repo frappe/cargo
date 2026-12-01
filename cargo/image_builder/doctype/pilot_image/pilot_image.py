@@ -467,17 +467,12 @@ def start_apps_images() -> list[str]:
 
 
 def start_apps_images_on(site_image: dict | PilotImage) -> list[str]:
-	"""Start an Apps image of each signup app's newest compatible release on `site_image`."""
+	"""Start an Apps image of each signup app's newest compatible release on `site_image`. A requirement
+	or compliance app that cannot be installed fails the image at `pin_releases`, so it is not skipped quietly."""
 	started = []
 	for signup_app in get_signup_apps():
 		release = get_latest_compatible_release(signup_app, site_image.frappe_version)
 		if not release:
-			continue
-
-		try:
-			get_apps_image_install_order(release, site_image.frappe_version)
-		except frappe.ValidationError:
-			# A requirement or compliance app has no compatible release yet, so the app cannot be installed.
 			continue
 
 		image = {
