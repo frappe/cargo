@@ -57,6 +57,14 @@ as_bench_user() {
 	su - "$BENCH_USER" -c "export TMPDIR=\"\$HOME/.cache/tmp\" && mkdir -p \"\$TMPDIR\" && $1"
 }
 
+report_swap_failure() {
+	echo "Swap $VM_SWAP_FILE is not on:" >&2
+	systemctl status --no-pager "$(basename "$MEMORY_UNIT")" >&2 || true
+	journalctl -b --no-pager -t pilot-vm-memory >&2 || true
+	ls -ls "$VM_SWAP_FILE" >&2 || true
+	free -m >&2
+}
+
 # Pilot checks site and admin domains against the provider's wildcard domains, which the .local
 # names reached through an alias never match. The parent image carries it, so remove it until `setup central`.
 rm -f "$PROVIDER_SCRIPT"
@@ -116,7 +124,7 @@ WantedBy=swap.target
 MEMORY_UNIT
 
 	systemctl daemon-reload
-	systemctl enable --now --quiet "$(basename "$MEMORY_UNIT")"
+	systemctl enable --now --quiet "$(basename "$MEMORY_UNIT")" || { report_swap_failure; exit 1; }
 
 	# Cloud images ship their own first user. Clear every regular user out so the bench user
 	# owns the baked files at ids the image can rely on.
@@ -172,7 +180,10 @@ if [ "$IMAGE_TYPE" = Base ]; then
 fi
 
 # A Base build from Ubuntu starts the VM swap above; every other build starts it at boot. Each build needs it on a 1 GB machine.
-swapon --show=NAME --noheadings | grep -qx "$VM_SWAP_FILE"
+if ! swapon --show=NAME --noheadings | grep -qx "$VM_SWAP_FILE"; then
+	report_swap_failure
+	exit 1
+fi
 
 # cloud-init grows the root file system only at boot. A warm start or a live resize grows the
 # disk of a running guest, so grow the file system when the kernel reports the new size. Every
