@@ -61,11 +61,12 @@ class Builder:
 		return True
 
 	def has_internet_access(self, address: str, private_key: str) -> bool:
-		"""Whether the machine can resolve and ping google.com. A machine resumed from a memory
-		snapshot answers SSH before its resolver works on the new network."""
+		"""Whether the machine can resolve google.com and open HTTPS to it. A machine resumed from a
+		memory snapshot answers SSH before its resolver works on the new network. Bash's /dev/tcp
+		needs no ping, which some images lack."""
 		client = SSHClient(address, private_key=private_key)
 		return client.run(
-			"ping -c 1 -W 2 google.com", timeout_seconds=SSH_PROBE_TIMEOUT, check=False
+			"timeout 5 bash -c '</dev/tcp/google.com/443'", timeout_seconds=SSH_PROBE_TIMEOUT, check=False
 		).is_success
 
 	def run_provision_script_on_build_machine(
