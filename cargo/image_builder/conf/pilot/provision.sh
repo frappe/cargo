@@ -172,7 +172,14 @@ if [ "$IMAGE_TYPE" = Base ]; then
 fi
 
 # A Base build from Ubuntu starts the VM swap above; every other build starts it at boot. Each build needs it on a 1 GB machine.
-swapon --show=NAME --noheadings | grep -qx "$VM_SWAP_FILE"
+if ! swapon --show=NAME --noheadings | grep -qx "$VM_SWAP_FILE"; then
+	echo "Swap $VM_SWAP_FILE is not on:" >&2
+	systemctl status --no-pager "$(basename "$MEMORY_UNIT")" >&2 || true
+	journalctl -b --no-pager -t pilot-vm-memory >&2 || true
+	ls -ls "$VM_SWAP_FILE" >&2 || true
+	free -m >&2
+	exit 1
+fi
 
 # cloud-init grows the root file system only at boot. A warm start or a live resize grows the
 # disk of a running guest, so grow the file system when the kernel reports the new size. Every
