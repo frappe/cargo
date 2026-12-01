@@ -4,7 +4,10 @@ from frappe.utils import now_datetime
 
 from cargo.atlas_client import AtlasClient, AtlasNotFound
 from cargo.cargo.doctype.machine.machine import DEAD_MACHINE_STATES, Machine
+from cargo.client_models import BUILDER
 from cargo.image_builder.doctype.pilot_image.builder import Builder, get_build_spec
+
+BUILDING_STATUSES = ("Provisioning", "Building", "Snapshotting")
 
 
 class BuildMachineOwner:
@@ -104,7 +107,7 @@ class BuildMachineOwner:
 		self.error = f"{stage}\n{traceback}"
 		self.save()
 
-		self.release_build_machine()
+		self.release_failed_build_machine()
 		self.delete_atlas_image()
 
 	def on_pipeline_success(self, pipeline) -> None:
@@ -121,6 +124,12 @@ class BuildMachineOwner:
 		machine = self.build_machine
 		if machine and machine.status != "Terminated":
 			machine.terminate()
+
+	def release_failed_build_machine(self) -> None:
+		"""Let a failed build's machine go, unless Cargo Settings keeps it to debug.
+		`terminate_kept_build_machines` lets it go once the setting is off."""
+		if not frappe.db.get_single_value("Cargo Settings", "keep_failed_build_machines"):
+			self.release_build_machine()
 
 	def retire(self) -> None:
 		"""Delete this image's Atlas image and mark it Retired. Throws while Atlas keeps it,
@@ -152,3 +161,26 @@ class BuildMachineOwner:
 			frappe.throw(_("Atlas still has image {0}, which is {1}.").format(self.snapshot_id, status))
 
 		self.db_set("snapshot_id", None)
+
+
+def terminate_kept_build_machines() -> None:
+	"""Terminate the build machines kept after failed builds, once Cargo Settings stops keeping them.
+	A machine stays only while its image is still building on it."""
+	if frappe.db.get_single_value("Cargo Settings", "keep_failed_build_machines"):
+		return
+
+	machines = frappe.get_all(
+		"Machine",
+		filters={"role": BUILDER, "status": ("not in", DEAD_MACHINE_STATES)},
+		fields=["name", "reference_doctype", "reference_name"],
+	)
+	for machine in machines:
+		image = frappe.db.get_value(
+			machine.reference_doctype, machine.reference_name, ["status", "machine"], as_dict=True
+		)
+		if image and image.machine == machine.name and image.status in BUILDING_STATUSES:
+			continue
+
+		frappe.get_doc("Machine", machine.name).terminate()
+		# One machine's termination must not roll back another's, which Atlas already let go.
+		frappe.db.commit()  # nosemgrep

@@ -185,7 +185,7 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 			frappe.throw(_("Cannot restart a build that is not in 'Failed' status."))
 
 		self.delete_atlas_image()
-		self.release_build_machine()
+		self.release_failed_build_machine()
 
 		self.apps = []
 		self.built_at = None
