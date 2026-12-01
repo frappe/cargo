@@ -10,7 +10,7 @@ A **Pilot Image** is one build machine and the one Atlas image it was snapshotte
 
 | Type | Boots on | Adds |
 |---|---|---|
-| Base | Ubuntu 26.04 minimal | The bench user, Pilot, and the bench `default-bench` initialised at `frappe_commit`. No site. |
+| Base | Ubuntu 26.04 minimal, or the newest Completed Base image of its branch while **Update Pilot In Base Image** is on | The bench user, Pilot, and the bench `default-bench` initialised at `frappe_commit`. No site. |
 | Site | The Base image of its build | A bare site `site.local` with no apps. |
 | Apps | The newest Site image of its branch when it was created | One signup app and the apps it requires, installed on the site. |
 
@@ -53,7 +53,7 @@ Running is not the same as booted. Before it sends the script, the build waits u
 
 The build log streams into the record while the script runs.
 
-A failed build records the failing step, destroys the build machine, and sets the image to Failed. Build again to retry.
+A failed build records the failing step, destroys the build machine, and sets the image to Failed. Build again to retry. While **Keep Failed Build Machines** is on in Cargo Settings, the machine of a failed build, and of a build that is restarted, keeps running to debug over SSH. Once it is off, an hourly job terminates every build machine whose image is not still building on it.
 
 Cargo holds the private key only while the machine is being baked, and drops it when the script ends.
 
@@ -62,7 +62,7 @@ Cargo holds the private key only while the machine is being baked, and drops it 
 `cargo/image_builder/conf/pilot/provision.sh` runs as root. Steps 2 to 4 run for one image type only.
 
 1. Adds a temporary 1 GB swap file. The build machine has the shape the image boots with, 1 vCPU and 1 GB by default, and installs and migrations run next to MariaDB.
-2. Base: removes every regular user the Ubuntu image shipped, creates the bench user `frappe` at uid and gid 1000, and installs Pilot. It creates the bench with the admin domain, sets `FRAPPE_BRANCH` in `bench.toml`, and runs `pilot init --commit FRAPPE_COMMIT`, which checks out that commit on the branch. The bench follows the branch on update, and Pilot downloads the commit's prebuilt assets from the branch's release. The build stops if Frappe is at another commit. It disables what a Firecracker guest does not use (fwupd, multipathd, ModemManager, udisks2 and the tty1 console), and installs `pilot-vm-memory.service`. At every boot, before swap starts, that unit turns transparent hugepages off, turns zswap on with zstd and a 20% pool, and enables a 1 GB swap file at `/var/lib/pilot/swap` (`VM_SWAP_SIZE`). The file is created at first boot, so the image does not carry it. MariaDB's unit keeps it out of swap.
+2. Base: removes every regular user the Ubuntu image shipped, creates the bench user `frappe` at uid and gid 1000, and installs Pilot. It creates the bench with the admin domain, sets `FRAPPE_BRANCH` in `bench.toml`, and runs `pilot init --commit FRAPPE_COMMIT`, which checks out that commit on the branch. The bench follows the branch on update, and Pilot downloads the commit's prebuilt assets from the branch's release. The build stops if Frappe is at another commit. It disables what a Firecracker guest does not use (fwupd, multipathd, ModemManager, udisks2 and the tty1 console), and installs `pilot-vm-memory.service`. It waits only for the mount that holds the swap file, not `local-fs.target`: a tmpfs `/tmp` mounts after `swap.target`, and that cycle made systemd drop the unit on some boots. At every boot, before swap starts, that unit turns transparent hugepages off, turns zswap on with zstd and a 20% pool, and enables a 1 GB swap file at `/var/lib/pilot/swap` (`VM_SWAP_SIZE`). The file is created at first boot, so the image does not carry it. MariaDB's unit keeps it out of swap.
 3. Site: creates the site.
 4. Apps: fetches each app in `REQUIRED_APPS` on its release branch at its release commit, with the prebuilt assets of that commit, then installs them on the site in that order.
 5. Runs `pilot setup production`.
@@ -72,6 +72,8 @@ Cargo holds the private key only while the machine is being baked, and drops it 
 9. Removes the build caches.
 
 Atlas serves the authorized key from instance metadata on every authentication attempt, so no key is written to the disk and the snapshot carries none.
+
+While **Update Pilot In Base Image** is on, a Base image boots on the newest Completed Base image of its branch and only moves Pilot and Frappe forward. Everything else in step 2, including `pilot-vm-memory.service`, comes from that earlier image. A change to the Base host setup reaches new images only through a Base built from Ubuntu: turn the setting off, build a Base image on each branch in **Frappe Branches**, then turn it back on. Running VMs keep the setup of the image they booted from.
 
 Every build installs a udev rule that grows the root file system while the guest runs. cloud-init grows it only at boot, but a warm start and a live disk resize grow the disk of a running guest. When the kernel reports a new size for `/dev/vda`, the rule starts `pilot-grow-file-system@vda.service`, which runs `resize2fs`. An image built on an earlier Base image gets the rule too.
 
