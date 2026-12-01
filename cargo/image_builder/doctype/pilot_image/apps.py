@@ -54,11 +54,17 @@ def get_registry_releases(app: str) -> list[dict]:
 
 
 def to_app_release(app: str, release: dict) -> AppRelease:
+	"""The release, with the repository the marketplace lists for `app`: apps such as compliance
+	apps live outside the frappe org."""
+	listed_apps = json.loads((get_registry_path() / "apps.json").read_text())
+	repo = next((listed["repo"] for listed in listed_apps if listed["name"] == app), None)
+	if not repo:
+		frappe.throw(_("{0} has no repository in the marketplace registry.").format(app))
+
 	return AppRelease(
 		name=app,
 		version=release["version"],
-		# Every signup app lives under frappe on GitHub.
-		repo=f"https://github.com/frappe/{app}.git",
+		repo=repo,
 		commit=release["commit"],
 		branch=release["branch"],
 		requires=tuple(release.get("dependencies") or {}),
