@@ -53,7 +53,8 @@ INSTALLER="https://raw.githubusercontent.com/frappe/pilot/${VERSION}/install.sh"
 ADMIN_PASSWORD="$(head -c 18 /dev/urandom | base64)aA1#"
 
 as_bench_user() {
-	su - "$BENCH_USER" -c "$1"
+	# /tmp is a RAM-backed tmpfs, too small for Pilot's validation venvs. Beside uv's cache, uv hardlinks into them.
+	su - "$BENCH_USER" -c "export TMPDIR=\"\$HOME/.cache/tmp\" && mkdir -p \"\$TMPDIR\" && $1"
 }
 
 # Pilot checks site and admin domains against the provider's wildcard domains, which the .local
