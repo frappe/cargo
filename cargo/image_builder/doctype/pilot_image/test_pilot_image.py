@@ -4,12 +4,14 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
+from cloudtoolkit.pipeline.doctype.pipeline.exceptions import PipelineWaitTimeoutError
 from cloudtoolkit.pipeline.utils import called_methods_in_order
 from frappe.tests import IntegrationTestCase
 
 from cargo.atlas_client import AtlasError, AtlasNotFound
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
 from cargo.image_builder.doctype.pilot_image.apps import AppRelease, get_assets_url, is_published
+from cargo.image_builder.doctype.pilot_image.builder import Builder
 from cargo.image_builder.doctype.pilot_image.pilot_image import (
 	PilotImage,
 	has_prebuilt_assets,
@@ -494,6 +496,33 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		self.assertEqual(image.status, "Completed")
 		self.assertIsNone(image.error)
 		release_build_machine.assert_called_once()
+
+	def provision_unready_machine(self, image: PilotImage) -> tuple[MagicMock, MagicMock]:
+		with (
+			patch.object(MachineDoc, "get_password", return_value="key"),
+			patch.object(
+				Builder, "get_unreachable_reason", return_value="fdaa:1::1d does not answer a ping yet."
+			),
+			patch.object(Builder, "run_provision_script_on_build_machine") as provision,
+			patch.object(PilotImage, "defer_current_task") as defer,
+		):
+			image.run_provision_script()
+
+		return defer, provision
+
+	def test_a_machine_that_is_not_ready_is_waited_for(self):
+		defer, provision = self.provision_unready_machine(self.image(status="Building"))
+
+		defer.assert_called_once_with("fdaa:1::1d does not answer a ping yet.")
+		provision.assert_not_called()
+
+	def test_a_machine_not_ready_past_the_wait_fails_the_build(self):
+		started = frappe.utils.add_to_date(None, minutes=-6)
+		with (
+			patch.object(PilotImage, "step_started", started),
+			self.assertRaises(PipelineWaitTimeoutError),
+		):
+			self.provision_unready_machine(self.image(status="Building"))
 
 	def atlas_reports(self, image: PilotImage, atlas_image: dict) -> MagicMock:
 		with (

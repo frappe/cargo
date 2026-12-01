@@ -94,7 +94,12 @@ class DeployImage(BuildMachineOwner, PipelineBuilder):
 	def install_packages(self):
 		"""Installed before the files, so nginx's install does not start on a config it cannot load yet."""
 		machine = self.build_machine
-		Builder().wait_until_reachable(machine.address, machine.get_password("ssh_private_key"))
+		if reason := Builder().get_unreachable_reason(
+			machine.address, machine.get_password("ssh_private_key")
+		):
+			self.wait(reason, for_=300)
+			return
+
 		script = (
 			"export DEBIAN_FRONTEND=noninteractive\n"
 			"cloud-init status --wait > /dev/null || true\n"

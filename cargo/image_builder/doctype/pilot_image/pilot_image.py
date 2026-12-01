@@ -24,12 +24,7 @@ from cargo.image_builder.doctype.pilot_image.apps import (
 	get_signup_apps,
 	is_published,
 )
-from cargo.image_builder.doctype.pilot_image.builder import (
-	PING_TIMEOUT,
-	PROVISION_TIMEOUT,
-	SSH_READY_TIMEOUT,
-	Builder,
-)
+from cargo.image_builder.doctype.pilot_image.builder import PROVISION_TIMEOUT, Builder
 from cargo.image_builder.doctype.pilot_image.releases import (
 	FRAPPE_REPO,
 	PILOT_TARBALL_URL,
@@ -44,9 +39,8 @@ if typing.TYPE_CHECKING:
 	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 	from cargo.image_builder.doctype.pilot_image.apps import AppRelease
 
-# The task holds the wait for the machine as well as the script it then runs, so a slow
-# boot cannot eat into the time the script is allowed.
-BUILD_TIMEOUT = PING_TIMEOUT + SSH_READY_TIMEOUT + PROVISION_TIMEOUT
+# The readiness probes run in the task too.
+BUILD_TIMEOUT = PROVISION_TIMEOUT + 60
 DOMAIN_PROVIDER = ("image_builder", "conf", "pilot", "domain_provider.py")
 
 
@@ -291,7 +285,9 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 		machine: MachineDoc = self.build_machine
 		private_key = machine.get_password("ssh_private_key")
 		builder = Builder()
-		builder.wait_until_reachable(machine.address, private_key)
+		if reason := builder.get_unreachable_reason(machine.address, private_key):
+			self.wait(reason, for_=300)
+			return
 
 		# Creating site is handled by the PilotImage doctype itself if required.
 		with OutputLog(self, "build_log") as log:
