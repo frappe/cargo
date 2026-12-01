@@ -24,14 +24,10 @@ from cargo.image_builder.doctype.one_click_image.one_click_image_validator impor
 	get_logo,
 	get_packages,
 )
-from cargo.image_builder.doctype.pilot_image.builder import (
-	PING_TIMEOUT,
-	PROVISION_TIMEOUT,
-	SSH_READY_TIMEOUT,
-	Builder,
-)
+from cargo.image_builder.doctype.pilot_image.builder import PROVISION_TIMEOUT, Builder
 
-BUILD_TIMEOUT = PING_TIMEOUT + SSH_READY_TIMEOUT + PROVISION_TIMEOUT
+# The readiness probes run in the task too.
+BUILD_TIMEOUT = PROVISION_TIMEOUT + 60
 # Held to clone, pin or refresh the one clone of the apps repository, so none of them sees it half moved.
 APPS_LOCK = "one_click_apps"
 APPS_LOCK_TIMEOUT = 120
@@ -144,7 +140,9 @@ class OneClickImage(BuildMachineOwner, PipelineBuilder):
 
 		machine = self.build_machine
 		private_key = machine.get_password("ssh_private_key")
-		Builder().wait_until_reachable(machine.address, private_key)
+		if reason := Builder().get_unreachable_reason(machine.address, private_key):
+			self.wait(reason, for_=300)
+			return
 
 		# Rsync is required for the copy_files step
 		base_path = self.application_base_path

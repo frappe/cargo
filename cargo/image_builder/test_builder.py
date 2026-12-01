@@ -3,8 +3,7 @@
 
 from unittest.mock import Mock, patch
 
-import frappe
-from cloudtoolkit.ssh.client import SSHError
+from cloudtoolkit.ssh.client import SSHError, SSHResult
 from frappe.tests import IntegrationTestCase
 
 from cargo.atlas_client import AtlasError
@@ -17,69 +16,57 @@ class IntegrationTestBuilder(IntegrationTestCase):
 	def setUp(self):
 		self.builder = Builder()
 
-	def ping(self, *returncodes):
+	def ping(self, returncode: int):
 		return patch(
 			"cargo.image_builder.doctype.pilot_image.builder.subprocess.run",
-			side_effect=[Mock(returncode=code) for code in returncodes],
+			return_value=Mock(returncode=returncode),
 		)
 
-	def test_a_machine_that_answers_at_once_is_not_waited_for(self):
-		with self.ping(0), patch("cargo.image_builder.doctype.pilot_image.builder.time.sleep") as sleep:
+	def test_a_machine_on_the_mesh_answers_a_ping(self):
+		with self.ping(0):
 			self.assertTrue(self.builder.is_answering_ping("fdaa:1::1d"))
+		with self.ping(1):
+			self.assertFalse(self.builder.is_answering_ping("fdaa:1::1d"))
 
-		sleep.assert_not_called()
-
-	def test_a_machine_still_booting_is_pinged_again(self):
-		with self.ping(1, 1, 0), patch("cargo.image_builder.doctype.pilot_image.builder.time.sleep"):
-			self.assertTrue(self.builder.is_answering_ping("fdaa:1::1d"))
-
-	def test_a_machine_that_never_answers_gives_up(self):
-		with patch(
-			"cargo.image_builder.doctype.pilot_image.builder.subprocess.run", return_value=Mock(returncode=1)
-		):
-			with patch(
-				"cargo.image_builder.doctype.pilot_image.builder.time.monotonic", side_effect=[0, 999, 999]
-			):
-				with patch("cargo.image_builder.doctype.pilot_image.builder.time.sleep"):
-					self.assertFalse(self.builder.is_answering_ping("fdaa:1::1d"))
-
-	def test_sshd_that_is_not_up_yet_is_tried_again(self):
-		with patch(
-			"cloudtoolkit.ssh.client.SSHClient.run",
-			side_effect=[SSHError("refused"), "up 1 min"],
-		) as run:
-			with patch("cargo.image_builder.doctype.pilot_image.builder.time.sleep"):
-				self.assertTrue(self.builder.is_accepting_ssh("fdaa:1::1d", "key"))
-
-		self.assertEqual(run.call_count, 2)
+	def test_sshd_that_is_not_up_yet_is_not_accepting_ssh(self):
+		with patch("cloudtoolkit.ssh.client.SSHClient.run", side_effect=SSHError("refused")):
+			self.assertFalse(self.builder.is_accepting_ssh("fdaa:1::1d", "key"))
 
 	def test_a_local_failure_keeps_its_own_error(self):
-		"""A missing ssh binary says more than a readiness timeout, so it is not retried."""
-		with patch(
-			"cloudtoolkit.ssh.client.SSHClient.run",
-			side_effect=FileNotFoundError("ssh"),
-		):
+		"""A missing ssh binary says more than a wait, so it is not treated as not ready."""
+		with patch("cloudtoolkit.ssh.client.SSHClient.run", side_effect=FileNotFoundError("ssh")):
 			with self.assertRaises(FileNotFoundError):
 				self.builder.is_accepting_ssh("fdaa:1::1d", "key")
 
-	def test_a_machine_that_never_accepts_ssh_gives_up(self):
-		with patch("cloudtoolkit.ssh.client.SSHClient.run", side_effect=SSHError("timed out")):
-			with patch(
-				"cargo.image_builder.doctype.pilot_image.builder.time.monotonic", side_effect=[0, 999, 999]
+	def test_a_machine_that_cannot_resolve_names_has_no_internet_access(self):
+		"""A machine resumed from a memory snapshot answers SSH before it can resolve names."""
+		with patch("cloudtoolkit.ssh.client.SSHClient.run", return_value=SSHResult("unknown host", 2)) as run:
+			self.assertFalse(self.builder.has_internet_access("fdaa:1::1d", "key"))
+
+		self.assertIn("google.com", run.call_args.args[0])
+
+	def test_each_check_names_why_the_machine_is_not_ready(self):
+		cases = (
+			((False, True, True), "ping"),
+			((True, False, True), "SSH"),
+			((True, True, False), "internet"),
+		)
+		for (pings, accepts_ssh, has_internet), reason in cases:
+			with (
+				self.subTest(reason=reason),
+				patch.object(Builder, "is_answering_ping", return_value=pings),
+				patch.object(Builder, "is_accepting_ssh", return_value=accepts_ssh),
+				patch.object(Builder, "has_internet_access", return_value=has_internet),
 			):
-				with patch("cargo.image_builder.doctype.pilot_image.builder.time.sleep"):
-					self.assertFalse(self.builder.is_accepting_ssh("fdaa:1::1d", "key"))
+				self.assertIn(reason, self.builder.get_unreachable_reason("fdaa:1::1d", "key"))
 
-	def test_a_machine_that_never_reaches_the_mesh_stops_the_build(self):
-		with patch.object(Builder, "is_answering_ping", return_value=False):
-			with self.assertRaises(frappe.ValidationError):
-				self.builder.wait_until_reachable("fdaa:1::1d", "key")
-
-	def test_a_machine_that_pings_but_refuses_ssh_stops_the_build(self):
-		with patch.object(Builder, "is_answering_ping", return_value=True):
-			with patch.object(Builder, "is_accepting_ssh", return_value=False):
-				with self.assertRaises(frappe.ValidationError):
-					self.builder.wait_until_reachable("fdaa:1::1d", "key")
+	def test_a_ready_machine_has_no_reason(self):
+		with (
+			patch.object(Builder, "is_answering_ping", return_value=True),
+			patch.object(Builder, "is_accepting_ssh", return_value=True),
+			patch.object(Builder, "has_internet_access", return_value=True),
+		):
+			self.assertIsNone(self.builder.get_unreachable_reason("fdaa:1::1d", "key"))
 
 	def test_a_baked_machine_is_flushed_before_it_is_photographed(self):
 		"""Atlas snapshots a paused disk, so what is only in the page cache is lost."""

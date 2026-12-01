@@ -14,12 +14,6 @@ if TYPE_CHECKING:
 
 PROVISION_SCRIPT = ("image_builder", "conf", "pilot", "provision.sh")
 PROVISION_TIMEOUT = 3600
-# Atlas reports a machine running once it is created, which is before it has booted. It
-# answers the network first and sshd some time after that.
-PING_TIMEOUT = 60
-PING_INTERVAL = 2
-SSH_READY_TIMEOUT = 180
-SSH_READY_INTERVAL = 5
 SSH_PROBE_TIMEOUT = 15
 FLUSH_TIMEOUT = 300
 STOP_TIMEOUT = 300
@@ -42,48 +36,37 @@ class Builder:
 	"""Runs the provision script on a build machine. The machine itself is a `Machine`
 	record, which is what rents it, photographs it and lets it go."""
 
-	def wait_until_reachable(self, address: str, private_key: str) -> None:
-		"""Wait for the machine to answer, on the network first and then on SSH."""
+	def get_unreachable_reason(self, address: str, private_key: str) -> str | None:
+		"""Why the machine cannot be built on yet, or None. Atlas reports a machine running before
+		it has booted: it answers the network first, then SSH, then reaches the internet."""
 		if not self.is_answering_ping(address):
-			frappe.throw(
-				frappe._("{0} did not answer a ping within {1} seconds.").format(address, PING_TIMEOUT)
-			)
-
+			return frappe._("{0} does not answer a ping yet.").format(address)
 		if not self.is_accepting_ssh(address, private_key):
-			frappe.throw(
-				frappe._("{0} answered a ping but not SSH within {1} seconds.").format(
-					address, SSH_READY_TIMEOUT
-				)
-			)
+			return frappe._("{0} answers a ping but not SSH yet.").format(address)
+		if not self.has_internet_access(address, private_key):
+			return frappe._("{0} accepts SSH but cannot reach the internet yet.").format(address)
+		return None
 
 	def is_answering_ping(self, address: str) -> bool:
-		"""Whether the machine reached the mesh before the deadline."""
-		deadline = time.monotonic() + PING_TIMEOUT
-		while True:
-			reply = subprocess.run(["ping", "-c", "1", "-W", "2", address], capture_output=True, check=False)
-			if reply.returncode == 0:
-				return True
-
-			if time.monotonic() >= deadline:
-				return False
-
-			time.sleep(PING_INTERVAL)
+		reply = subprocess.run(["ping", "-c", "1", "-W", "2", address], capture_output=True, check=False)
+		return reply.returncode == 0
 
 	def is_accepting_ssh(self, address: str, private_key: str) -> bool:
-		"""Whether sshd answered a trivial command before the deadline.
+		"""Whether sshd answers a trivial command. A missing ssh binary or an unusable key
+		raises: it will not fix itself, and its own error says more than a wait."""
+		try:
+			SSHClient(address, private_key=private_key).run("uptime", timeout_seconds=SSH_PROBE_TIMEOUT)
+		except SSHError:
+			return False
+		return True
 
-		Only a failed command is retried. A missing ssh binary or an unusable key is not
-		going to fix itself, and its own error says more than a readiness timeout."""
-		deadline = time.monotonic() + SSH_READY_TIMEOUT
-		while True:
-			try:
-				SSHClient(address, private_key=private_key).run("uptime", timeout_seconds=SSH_PROBE_TIMEOUT)
-				return True
-			except SSHError:
-				if time.monotonic() >= deadline:
-					return False
-
-				time.sleep(SSH_READY_INTERVAL)
+	def has_internet_access(self, address: str, private_key: str) -> bool:
+		"""Whether the machine can resolve and ping google.com. A machine resumed from a memory
+		snapshot answers SSH before its resolver works on the new network."""
+		client = SSHClient(address, private_key=private_key)
+		return client.run(
+			"ping -c 1 -W 2 google.com", timeout_seconds=SSH_PROBE_TIMEOUT, check=False
+		).is_success
 
 	def run_provision_script_on_build_machine(
 		self,
