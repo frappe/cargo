@@ -302,6 +302,7 @@ scheduler_events = {
 		"cargo.image_builder.health.ship_metrics",
 		"cargo.telemetry.credential.renew_datum_token",
 		"cargo.image_builder.doctype.deploy_image.deploy_image.create_new_deploy_images",
+		"cargo.image_builder.doctype.build_machine.terminate_kept_build_machines",
 	],
 	"hourly_long": [
 		"cargo.image_builder.doctype.one_click_image.one_click_image.refresh_latest_registry",
