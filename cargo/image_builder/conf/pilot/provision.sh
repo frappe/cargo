@@ -111,7 +111,9 @@ MEMORY_SCRIPT
 [Unit]
 Description=Swap and memory settings for a small VM
 DefaultDependencies=no
-After=local-fs.target systemd-modules-load.service
+# Not after local-fs.target: a tmpfs /tmp mounts after swap.target, and systemd breaks that cycle by dropping this unit.
+RequiresMountsFor=$(dirname "$VM_SWAP_FILE")
+After=systemd-remount-fs.service systemd-modules-load.service
 Before=swap.target
 
 [Service]
