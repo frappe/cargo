@@ -387,11 +387,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-11-20 12:00:00.000000",
-=======
  "modified": "2026-12-01 12:00:00.000000",
->>>>>>> 9cb9d46 (feat(build): Keep failed build machines to debug them)
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",
