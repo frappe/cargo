@@ -1,6 +1,10 @@
 # Copyright (c) 2026, Aradhya-Tripathi and Contributors
 # See license.txt
 
+import json
+import shutil
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -10,7 +14,12 @@ from frappe.tests import IntegrationTestCase
 
 from cargo.atlas_client import AtlasError, AtlasNotFound
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
-from cargo.image_builder.doctype.pilot_image.apps import AppRelease, get_assets_url, is_published
+from cargo.image_builder.doctype.pilot_image.apps import (
+	AppRelease,
+	get_assets_url,
+	is_published,
+	to_app_release,
+)
 from cargo.image_builder.doctype.pilot_image.builder import Builder
 from cargo.image_builder.doctype.pilot_image.pilot_image import (
 	PilotImage,
@@ -979,17 +988,8 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			["erpnext", "helpdesk"],
 		)
 
-	def test_an_app_whose_requirement_has_no_compatible_release_gets_no_image(self):
-		set_signup_apps(("erpnext", "helpdesk"))
-		self.completed_site()
-
-		started = self.start_apps({"telephony": None})
-
-		self.assertEqual(
-			[frappe.db.get_value("Pilot Image", name, "signup_app") for name in started], ["erpnext"]
-		)
-
-	def test_an_app_whose_compliance_app_has_no_compatible_release_gets_no_image(self):
+	def test_an_app_that_cannot_be_installed_still_gets_an_image(self):
+		"""Its image fails at pin_releases, which the image alerts report, instead of being skipped quietly."""
 		set_signup_apps(("erpnext", "helpdesk"))
 		set_compliance_apps({"helpdesk": "ksa_compliance"})
 		self.completed_site()
@@ -997,8 +997,44 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		started = self.start_apps({"ksa_compliance": None})
 
 		self.assertEqual(
-			[frappe.db.get_value("Pilot Image", name, "signup_app") for name in started], ["erpnext"]
+			sorted(frappe.db.get_value("Pilot Image", name, "signup_app") for name in started),
+			["erpnext", "helpdesk"],
 		)
+
+	def test_a_compliance_app_without_a_compatible_release_fails_the_pin(self):
+		set_compliance_apps({"helpdesk": "ksa_compliance"})
+		image = self.image("Apps", signup_app="helpdesk")
+		with (
+			patch(f"{CONTROLLER}.get_frappe_release", return_value="16.35.0"),
+			patch(f"{CONTROLLER}.get_release_at", side_effect=release),
+			patch(
+				f"{APPS}.get_latest_compatible_release",
+				side_effect=lambda app, *_: None if app == "ksa_compliance" else release(app),
+			),
+			self.assertRaisesRegex(frappe.ValidationError, "ksa_compliance"),
+		):
+			image.pin_releases()
+
+	def registry(self, listed_apps: list[dict]):
+		"""A marketplace registry folder holding `apps.json`."""
+		folder = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, folder)
+		(folder / "apps.json").write_text(json.dumps(listed_apps))
+		return patch(f"{APPS}.get_registry_path", return_value=folder)
+
+	def test_a_release_uses_the_repository_the_marketplace_lists(self):
+		"""Compliance apps such as India Compliance live outside the frappe org."""
+		repo = "https://github.com/resilient-tech/india-compliance"
+		with self.registry([{"name": "india_compliance", "repo": repo}]):
+			release = to_app_release(
+				"india_compliance", {"version": "1.0.0", "commit": COMMIT, "branch": "develop"}
+			)
+
+		self.assertEqual(release.repo, repo)
+
+	def test_an_app_the_marketplace_does_not_list_fails(self):
+		with self.registry([]), self.assertRaisesRegex(frappe.ValidationError, "india_compliance"):
+			to_app_release("india_compliance", {"version": "1.0.0", "commit": COMMIT, "branch": "develop"})
 
 	def test_assets_are_looked_up_on_the_release_of_their_branch(self):
 		commit = frappe.generate_hash(length=40)
