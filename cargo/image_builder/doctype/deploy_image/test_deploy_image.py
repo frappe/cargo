@@ -69,7 +69,7 @@ class IntegrationTestDeployImage(IntegrationTestCase):
 	def test_the_agent_packages_are_installed(self):
 		image = self.image()
 		with (
-			patch.object(Builder, "wait_until_reachable"),
+			patch.object(Builder, "get_unreachable_reason", return_value=None),
 			patch("cloudtoolkit.ssh.client.SSHClient.run") as run,
 		):
 			image.install_packages()

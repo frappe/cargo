@@ -161,7 +161,7 @@ class IntegrationTestOneClickImage(IntegrationTestCase):
 		image = self.image(status="Building")
 
 		with (
-			patch.object(Builder, "wait_until_reachable"),
+			patch.object(Builder, "get_unreachable_reason", return_value=None),
 			patch("cloudtoolkit.ssh.client.SSHClient.run") as run,
 		):
 			image.install_packages()
@@ -372,7 +372,7 @@ class IntegrationTestOneClickImage(IntegrationTestCase):
 		self.repository.head_sha = "commit-2"
 
 		with (
-			patch.object(Builder, "wait_until_reachable") as wait,
+			patch.object(Builder, "get_unreachable_reason", return_value=None) as wait,
 			self.assertRaisesRegex(frappe.ValidationError, "commit-1"),
 		):
 			image.install_packages()
