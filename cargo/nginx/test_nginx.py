@@ -43,6 +43,7 @@ class SiteNginx(Nginx):
 			"domain": "example.test",
 			"s3_upstream": f"[{machine.address}]:3900",
 			"admin_upstream": f"[{machine.address}]:3903",
+			"max_requests_per_key": 16,
 		}
 
 
@@ -58,6 +59,16 @@ class UnitTestNginx(UnitTestCase):
 		self.assertIn("ssl_certificate /etc/nginx/tls/object-storage.crt;", rendered)
 		self.assertIn("proxy_set_header Host $http_host;", rendered)
 		self.assertNotIn("{{", rendered)
+
+	def test_s3_is_capped_per_key_and_the_admin_api_is_not(self):
+		proxy = SiteNginx()
+		rendered = proxy.render(proxy.nodes[0])
+		s3, admin = rendered.split("server_name s3-svc.example.test;")[1].split("s3-admin-svc.example.test;")
+
+		self.assertIn("limit_conn s3_per_key_connections 16;", s3)
+		self.assertIn("limit_req zone=s3_per_key_requests burst=200 nodelay;", s3)
+		self.assertIn("limit_conn_status 503;", s3)
+		self.assertNotIn("limit_", admin)
 
 	def test_a_variable_the_template_needs_and_lacks_raises(self):
 		proxy = SiteNginx({"domain": "example.test"})
@@ -136,6 +147,15 @@ class UnitTestNginx(UnitTestCase):
 		self.assertIn("apt-get install -y nginx", scripts[0])
 		self.assertEqual(scripts[1], "install -d -m 700 /etc/nginx/tls")
 		self.assertEqual(scripts[2], "nginx -t && systemctl reload nginx")
+
+	def test_updating_the_config_only_puts_it_and_reloads(self):
+		with patch("cargo.nginx.AtlasClient") as atlas, nginx_over_ssh() as (run, configs):
+			SiteNginx().update_config()
+
+		scripts = [call.args[1] for call in run.call_args_list]
+		self.assertEqual(scripts, ["nginx -t && systemctl reload nginx"] * 2)
+		self.assertEqual(set(configs), {"fdaa:1::7", "fdaa:1::8"})
+		atlas.from_settings.assert_not_called()
 
 	def test_the_certificate_and_key_land_where_the_config_reads_them(self):
 		proxy = SiteNginx()

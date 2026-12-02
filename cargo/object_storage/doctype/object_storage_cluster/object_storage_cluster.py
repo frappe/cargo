@@ -79,6 +79,7 @@ class ObjectStorageCluster(PipelineBuilder):
 		metadata_backup_endpoint: DF.Data | None
 		metadata_bucket_access_key: DF.Data | None
 		metadata_bucket_secret_key: DF.Password | None
+		max_requests_per_key: DF.Int
 		metadata_dir: DF.Data
 		metrics_scrape_seconds: DF.Int
 		metrics_token: DF.Password | None
@@ -155,10 +156,27 @@ class ObjectStorageCluster(PipelineBuilder):
 				_("Metrics Scrape Interval must be at least {0} seconds.").format(MIN_SCRAPE_SECONDS)
 			)
 
+		if self.max_requests_per_key < 1:
+			frappe.throw(_("Max Requests per Key must be at least 1."))
+
 	def on_update(self) -> None:
-		"""A new scrape interval only reaches the nodes when Vector is installed again."""
+		"""Settings the nodes read only reach them when their config is installed again."""
 		if self.is_live and self.has_value_changed("metrics_scrape_seconds"):
 			queue_cluster_metrics_exporters(self.name)
+
+		if self.is_live and self.has_value_changed("max_requests_per_key"):
+			frappe.enqueue_doc(
+				self.doctype,
+				self.name,
+				"update_proxy_config",
+				queue="long",
+				job_id=f"update-proxy-config:{self.name}",
+				deduplicate=True,
+				enqueue_after_commit=True,
+			)
+
+	def update_proxy_config(self) -> None:
+		self.proxy.update_config()
 
 	def before_insert(self) -> None:
 		if all(self.get(name) for name in CLUSTER_SECRETS):
