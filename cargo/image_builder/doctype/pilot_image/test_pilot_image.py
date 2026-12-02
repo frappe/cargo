@@ -767,7 +767,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			patch(f"{CONTROLLER}.get_latest_pilot_release", return_value=pilot_version),
 			patch(
 				f"{CONTROLLER}.is_published",
-				side_effect=lambda url: not any(part in url for part in unpublished),
+				side_effect=lambda url, use_cache=True: not any(part in url for part in unpublished),
 			),
 			patch(
 				f"{CONTROLLER}.get_frappe_head_commit", side_effect=lambda branch: heads.get(branch, COMMIT)
@@ -972,7 +972,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			patch(f"{APPS}.get_latest_compatible_release", side_effect=newest_compatible),
 			patch(
 				f"{CONTROLLER}.is_published",
-				side_effect=lambda url: not any(f"/{app}-" in url for app in without_assets),
+				side_effect=lambda url, use_cache=True: not any(f"/{app}-" in url for app in without_assets),
 			),
 			patch.object(PilotImage, "after_insert"),
 			patch.object(frappe.db, "commit"),
@@ -1099,6 +1099,27 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			self.assertTrue(is_published(url))
 
 		head.assert_called_once()
+
+	def test_a_forced_check_asks_github_again(self):
+		url = f"https://github.com/frappe/crm/releases/download/assets-main/crm-{frappe.generate_hash(length=40)}.tar.gz.sha256"
+
+		with patch(f"{APPS}.requests.head", return_value=MagicMock(is_redirect=False, status_code=404)):
+			self.assertFalse(is_published(url))
+		with patch(f"{APPS}.requests.head", return_value=MagicMock(is_redirect=True)):
+			self.assertFalse(is_published(url))
+			self.assertTrue(is_published(url, use_cache=False))
+
+	def test_an_unexpected_github_answer_is_logged(self):
+		url = f"https://github.com/frappe/crm/releases/download/assets-main/crm-{frappe.generate_hash(length=40)}.tar.gz.sha256"
+		throttled = MagicMock(is_redirect=False, status_code=429, text="rate limited")
+
+		with (
+			patch(f"{APPS}.requests.head", return_value=throttled),
+			patch(f"{APPS}.frappe.log_error") as log_error,
+		):
+			self.assertFalse(is_published(url))
+
+		log_error.assert_called_once()
 
 	def test_a_newer_site_image_rebuilds_the_same_release(self):
 		set_signup_apps(("erpnext",))
