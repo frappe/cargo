@@ -393,7 +393,7 @@ def start_image(image: dict[str, str]) -> str | None:
 def start_base_images(force: bool = False) -> list[str]:
 	"""Start a Base image of the newest Pilot release on the head commit of each Frappe branch.
 	A new Pilot release and a new Frappe commit both lead here, and the image is built once.
-	`force` runs it while release tracking is off."""
+	`force` runs it while release tracking is off, and asks GitHub again for the release files."""
 	if not (force or is_tracking_releases()):
 		return []
 
@@ -406,7 +406,7 @@ def start_base_images(force: bool = False) -> list[str]:
 			"frappe_commit": get_frappe_head_commit(frappe_branch),
 			"image_type": "Base",
 		}
-		if not has_prebuilt_assets(image):
+		if not has_prebuilt_assets(image, use_cache=not force):
 			continue
 		if name := start_image(image):
 			started.append(name)
@@ -414,7 +414,9 @@ def start_base_images(force: bool = False) -> list[str]:
 	return started
 
 
-def has_prebuilt_assets(image: dict[str, str], install_order: Iterable[AppRelease] = ()) -> bool:
+def has_prebuilt_assets(
+	image: dict[str, str], install_order: Iterable[AppRelease] = (), use_cache: bool = True
+) -> bool:
 	"""Check weather all the pre-built assets are ready for everything that's about to be built."""
 	if image["image_type"] == "Base":
 		urls = [
@@ -424,7 +426,7 @@ def has_prebuilt_assets(image: dict[str, str], install_order: Iterable[AppReleas
 	else:
 		urls = [get_assets_url(app.repo, app.name, app.branch, app.commit) for app in install_order]
 
-	return all(is_published(url) for url in urls)
+	return all(is_published(url, use_cache) for url in urls)
 
 
 def start_site_images() -> list[str]:
