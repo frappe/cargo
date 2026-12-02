@@ -4,6 +4,8 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from cargo.testing import use_test_settings
+
 # On IntegrationTestCase, the doctype test records and all
 # link-field test record dependencies are recursively loaded
 # Use these module variables to add/remove to/from that list
@@ -13,6 +15,9 @@ IGNORE_TEST_RECORD_DEPENDENCIES = []  # eg. ["User"]
 
 class IntegrationTestCargoSettings(IntegrationTestCase):
 	"""Every service builds its domains from these settings, so they hold one canonical form."""
+
+	def setUp(self) -> None:
+		use_test_settings()
 
 	def test_the_wildcard_domain_is_stored_in_one_canonical_form(self) -> None:
 		settings = frappe.get_doc("Cargo Settings")
