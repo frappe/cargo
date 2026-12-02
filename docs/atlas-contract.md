@@ -175,7 +175,7 @@ Send `{"enabled": false}`. Atlas protects every System image when it makes one a
 
 ## Retiring an image — `DELETE /images/{id}`
 
-Cargo deletes the Atlas image when a build fails, when an operator retires an image from its form, and when `retire_older_images` retires Pilot images that newer builds replace.
+Cargo deletes the Atlas image when a build fails, when an operator retires an image from its form, and when `retire_images` retires Pilot images that newer ones replace.
 
 Atlas never refuses an image a machine still uses. It archives the image and reclaims the artifacts when the last machine goes, so Cargo sends the call without checking usage. After the call, Cargo reads the image again. A 404, `deleted`, `deleting` or `archived` counts as gone.
 

@@ -276,10 +276,9 @@ scheduler_events = {
 			"cargo.object_storage.spawn.ensure_cluster",
 			"cargo.telemetry.spawn.ensure_telemetry",
 			"cargo.telemetry.health.live.ping_host_machine",
-			"cargo.image_builder.doctype.pilot_image.pilot_image.start_site_images",
-			"cargo.image_builder.doctype.pilot_image.pilot_image.start_apps_images",
-			"cargo.image_builder.doctype.pilot_image.pilot_image.retry_failed_images",
-			"cargo.image_builder.doctype.pilot_image.pilot_image.retire_older_images",
+			"cargo.image_builder.doctype.pilot_image.pilot_image.start_site_image",
+			"cargo.image_builder.doctype.pilot_image.pilot_image.start_app_images",
+			"cargo.image_builder.doctype.pilot_image.pilot_image.retire_images",
 			# Machines die without telling anyone, so health is re-read on a clock. A minute
 			# is what sets alerting latency; the read is two calls to the gateway.
 			"cargo.object_storage.health.refresh_health",
@@ -290,7 +289,7 @@ scheduler_events = {
 		"*/2 * * * *": [
 			"cargo.object_storage.health.live.increase_disk_size_if_required",
 		],
-		"0 */2 * * *": [
+		"0 */12 * * *": [
 			"cargo.image_builder.doctype.pilot_image.pilot_image.start_base_images",
 		],
 	},

@@ -36,22 +36,6 @@ function add_actions(frm) {
 		});
 	}
 
-	if (frm.doc.image_type === "Site" && frm.doc.status === "Completed") {
-		frm.add_custom_button(__("Build Apps Images"), () => {
-			frappe.confirm(
-				__(
-					"Build each signup app's newest release on this Site image, even if that release already has an image?"
-				),
-				() =>
-					frm
-						.call({ doc: frm.doc, method: "build_apps_images", freeze: true })
-						.then(({ message }) =>
-							frappe.show_alert(__("Started {0} Apps images", [message.length]))
-						)
-			);
-		});
-	}
-
 	if (frm.doc.status === "Failed") {
 		frm.add_custom_button(__("Restart Build"), () => {
 			frappe.confirm(
@@ -63,35 +47,9 @@ function add_actions(frm) {
 						.call({
 							doc: frm.doc,
 							method: "restart_build",
-							args: { automatic: false },
 							freeze: true,
 						})
 						.then(() => frm.reload_doc())
-			);
-		});
-
-		frm.add_custom_button(__("Set Automatic Retries"), () => {
-			frappe.prompt(
-				{
-					fieldname: "count",
-					fieldtype: "Int",
-					label: __("Automatic Retries Used"),
-					description: __(
-						"The scheduler restarts this image while this is below Max Automatic Retries in Cargo Settings."
-					),
-					default: frm.doc.auto_retry_count,
-					reqd: 1,
-				},
-				({ count }) =>
-					frm
-						.call({
-							doc: frm.doc,
-							method: "set_auto_retry_count",
-							args: { count },
-							freeze: true,
-						})
-						.then(() => frm.reload_doc()),
-				__("Set Automatic Retries")
 			);
 		});
 	}
