@@ -1,0 +1,433 @@
+{
+ "actions": [],
+ "creation": "2026-11-04 17:04:42.716761",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "connections_tab",
+  "section_break_central",
+  "region",
+  "region_id",
+  "central_url",
+  "central_webhook_url",
+  "cargo_url",
+  "central_webhook_secret",
+  "central_webhook_enabled",
+  "jwks_url",
+  "signing_key_id",
+  "signing_private_key",
+  "column_break_atlas",
+  "atlas_url",
+  "atlas_token",
+  "atlas_tenant_id",
+  "wildcard_domain",
+  "letsencrypt_section",
+  "letsencrypt_email",
+  "is_letsencrypt_staging",
+  "letsencrypt_account_key",
+  "image_build_tab",
+  "release_tracking_section",
+  "track_pilot_releases",
+  "update_pilot_in_base_image",
+  "image_retirement_age",
+  "column_break_releases",
+  "frappe_branches",
+  "signup_apps_section",
+  "signup_apps",
+  "compliance_apps_section",
+  "compliance_apps",
+  "build_machine_spec_section",
+  "build_machine_disk_gb",
+  "build_machine_cpu",
+  "build_machine_memory",
+  "column_break_build_machine",
+  "keep_failed_build_machines",
+  "one_click_image_section",
+  "one_click_repository_url",
+  "one_click_repository_branch",
+  "column_break_one_click",
+  "last_repository_refresh",
+  "placement_tab",
+  "storage_node_placement_section",
+  "storage_node_spread",
+  "storage_node_spread_within",
+  "actions_tab",
+  "storage_section",
+  "max_storage_node_disk",
+  "storage_disk_predict_hours",
+  "first_storage_disk_growth_percent",
+  "storage_disk_min_hours_between_growth"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_central",
+   "fieldtype": "Section Break",
+   "label": "Config"
+  },
+  {
+   "fieldname": "central_url",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Central URL",
+   "options": "URL",
+   "reqd": 1
+  },
+  {
+   "description": "Where this region's deliveries are sent. Central sets it when it enrols this Cargo; until then nothing reports.",
+   "fieldname": "central_webhook_url",
+   "fieldtype": "Data",
+   "label": "Central Webhook URL",
+   "options": "URL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_atlas",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "atlas_url",
+   "fieldtype": "Data",
+   "label": "Atlas URL",
+   "options": "URL",
+   "reqd": 1
+  },
+  {
+   "description": "Atlas tenant that owns the virtual machines. Regional Cargo uses tenant 0.",
+   "fieldname": "atlas_tenant_id",
+   "fieldtype": "Int",
+   "label": "Atlas Tenant ID",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cargo_url",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Cargo URL",
+   "reqd": 1
+  },
+  {
+   "description": "Webhook secret that central will authenticate cargo with — for events sent from a document.",
+   "fieldname": "central_webhook_secret",
+   "fieldtype": "Password",
+   "in_list_view": 1,
+   "label": "Central Webhook Secret",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Whether this region reports to Central at all. Central turns it off without withdrawing the receiver.",
+   "fieldname": "central_webhook_enabled",
+   "fieldtype": "Check",
+   "label": "Central Webhook Enabled",
+   "read_only": 1
+  },
+  {
+   "description": "Bearer token for the Atlas tenant API.",
+   "fieldname": "atlas_token",
+   "fieldtype": "Password",
+   "label": "Atlas Token",
+   "reqd": 1
+  },
+  {
+   "description": "Which region this Cargo provisions for.",
+   "fieldname": "region_id",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Region ID",
+   "reqd": 1
+  },
+  {
+   "description": "Region label",
+   "fieldname": "region",
+   "fieldtype": "Data",
+   "label": "Region",
+   "reqd": 1
+  },
+  {
+   "description": "Merged JSON Web Key Set URL for token verification.",
+   "fieldname": "jwks_url",
+   "fieldtype": "Data",
+   "label": "JWKS URL",
+   "reqd": 1
+  },
+  {
+   "fieldname": "signing_key_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Signing Key ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "signing_private_key",
+   "fieldtype": "Password",
+   "hidden": 1,
+   "label": "Signing Private Key"
+  },
+  {
+   "description": "Regional wildcard domain used for public service routes.",
+   "fieldname": "wildcard_domain",
+   "fieldtype": "Data",
+   "label": "Wildcard Domain",
+   "reqd": 1
+  },
+  {
+   "fieldname": "letsencrypt_section",
+   "fieldtype": "Section Break",
+   "label": "Let's Encrypt"
+  },
+  {
+   "description": "The ACME account email. Service Certificates are issued under it.",
+   "fieldname": "letsencrypt_email",
+   "fieldtype": "Data",
+   "label": "Let's Encrypt Email",
+   "options": "Email"
+  },
+  {
+   "default": "0",
+   "description": "Issue from Let's Encrypt's staging server. Its certificates are not trusted by browsers.",
+   "fieldname": "is_letsencrypt_staging",
+   "fieldtype": "Check",
+   "label": "Use Let's Encrypt Staging"
+  },
+  {
+   "description": "Created on the first issue.",
+   "fieldname": "letsencrypt_account_key",
+   "fieldtype": "Password",
+   "hidden": 1,
+   "label": "Let's Encrypt Account Key",
+   "length": 512
+  },
+  {
+   "default": "0",
+   "description": "Start a Base image of each new Pilot release on the head of each Frappe branch. Site and Apps images follow it whether this is on or off.",
+   "fieldname": "track_pilot_releases",
+   "fieldtype": "Check",
+   "label": "Track Pilot Releases"
+  },
+  {
+   "description": "Pilot Images are built on a machine of this shape, and Atlas boots every machine made from the image at the same shape.",
+   "fieldname": "build_machine_spec_section",
+   "fieldtype": "Section Break",
+   "label": "Build Machine"
+  },
+  {
+   "default": "16",
+   "description": "Installing every signup app peaks at about 9 GB, before the build cleans up.",
+   "fieldname": "build_machine_disk_gb",
+   "fieldtype": "Int",
+   "label": "Build Machine Disk (GB)",
+   "reqd": 1
+  },
+  {
+   "default": "4000",
+   "fieldname": "build_machine_cpu",
+   "fieldtype": "Int",
+   "label": "Build Machine CPU (millicores)",
+   "reqd": 1
+  },
+  {
+   "default": "4",
+   "fieldname": "build_machine_memory",
+   "fieldtype": "Int",
+   "label": "Build Machine Memory (GB)",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "description": "Leave a failed build's machine running to debug it. Turning this off terminates the kept machines within an hour.",
+   "fieldname": "keep_failed_build_machines",
+   "fieldtype": "Check",
+   "label": "Keep Failed Build Machines"
+  },
+  {
+   "fieldname": "connections_tab",
+   "fieldtype": "Tab Break",
+   "label": "Connections"
+  },
+  {
+   "fieldname": "image_build_tab",
+   "fieldtype": "Tab Break",
+   "label": "Image Build"
+  },
+  {
+   "fieldname": "release_tracking_section",
+   "fieldtype": "Section Break",
+   "label": "Pilot Releases"
+  },
+  {
+   "description": "Pilot images are built once for each of these branches.",
+   "fieldname": "frappe_branches",
+   "fieldtype": "Table",
+   "label": "Frappe Branches",
+   "options": "Frappe Branch"
+  },
+  {
+   "description": "Each app gets an Apps image on the newest Site image of its Frappe branch. The apps an app requires come from the marketplace registry and are installed before it.",
+   "fieldname": "signup_apps_section",
+   "fieldtype": "Section Break",
+   "label": "Signup Apps"
+  },
+  {
+   "fieldname": "signup_apps",
+   "fieldtype": "Table",
+   "label": "Signup Apps",
+   "options": "Signup App"
+  },
+  {
+   "default": "0",
+   "description": "Update pilot in previous base image instead of building image from scratch.",
+   "fieldname": "update_pilot_in_base_image",
+   "fieldtype": "Check",
+   "label": "Update Pilot In Base Image"
+  },
+  {
+   "fieldname": "placement_tab",
+   "fieldtype": "Tab Break",
+   "label": "Placement"
+  },
+  {
+   "description": "Rules Cargo sends to Atlas when it asks for a storage node. They apply only when a node is created.",
+   "fieldname": "storage_node_placement_section",
+   "fieldtype": "Section Break",
+   "label": "Storage Nodes"
+  },
+  {
+   "default": "Separate hosts",
+   "description": "Separate hosts puts at most one storage node of a cluster on a host, so a lost host takes at most one copy of the data. Off lets Atlas place them anywhere.",
+   "fieldname": "storage_node_spread",
+   "fieldtype": "Select",
+   "label": "Storage Node Spread",
+   "options": "Separate hosts\nOff"
+  },
+  {
+   "depends_on": "eval:doc.storage_node_spread == 'Separate hosts'",
+   "description": "Optional host tag key, such as rack. Set, it puts at most one storage node of a cluster in each group of hosts that share the key's value. Atlas does not place a storage node on a host without the key.",
+   "fieldname": "storage_node_spread_within",
+   "fieldtype": "Data",
+   "label": "Spread Within"
+  },
+  {
+   "fieldname": "actions_tab",
+   "fieldtype": "Tab Break",
+   "label": "Actions"
+  },
+  {
+   "fieldname": "storage_section",
+   "fieldtype": "Section Break",
+   "label": "Storage"
+  },
+  {
+   "description": "Maximum a storage node of the garage cluster can set after this limit is hit on the storage node we will prefer adding a storage node.",
+   "fieldname": "max_storage_node_disk",
+   "fieldtype": "Int",
+   "label": "Max Storage Node Disk"
+  },
+  {
+   "default": "6",
+   "description": "How far ahead the fullest storage node's usage is projected when sizing a disk growth.",
+   "fieldname": "storage_disk_predict_hours",
+   "fieldtype": "Int",
+   "label": "Predict Disk Usage Hours",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "50",
+   "description": "The first disk growth, as a percent of the current disk. Each later growth doubles the last one.",
+   "fieldname": "first_storage_disk_growth_percent",
+   "fieldtype": "Percent",
+   "label": "First Disk Growth",
+   "reqd": 1
+  },
+  {
+   "default": "6",
+   "description": "Storage disks are not grown again until this many hours after the last growth, so the new size shows in the usage readings first.",
+   "fieldname": "storage_disk_min_hours_between_growth",
+   "fieldtype": "Float",
+   "label": "Hours Between Disk Growths",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "one_click_image_section",
+   "fieldtype": "Section Break",
+   "label": "One Click Images"
+  },
+  {
+   "description": "The public https:// repository of one-click apps. Cargo clones it, moves it to the branch head on a refresh and builds each new app.",
+   "fieldname": "one_click_repository_url",
+   "fieldtype": "Data",
+   "label": "One Click Repository URL"
+  },
+  {
+   "default": "main",
+   "fieldname": "one_click_repository_branch",
+   "fieldtype": "Data",
+   "label": "One Click Repository Branch"
+  },
+  {
+   "fieldname": "last_repository_refresh",
+   "fieldtype": "Datetime",
+   "label": "Last Repository Refresh",
+   "read_only": 1
+  },
+  {
+   "fieldname": "compliance_apps",
+   "fieldtype": "Table",
+   "label": "Compliance Apps",
+   "options": "Compliance App"
+  },
+  {
+   "fieldname": "column_break_releases",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Comma separated apps installed after a signup app in each of its Apps images.",
+   "fieldname": "compliance_apps_section",
+   "fieldtype": "Section Break",
+   "label": "Compliance Apps"
+  },
+  {
+   "fieldname": "column_break_build_machine",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_one_click",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "3600",
+   "description": "Seconds a newer image must have been available at Atlas before the image it replaces is retired. This gives Atlas time to make the newer image warm, so one warm image is always left.",
+   "fieldname": "image_retirement_age",
+   "fieldtype": "Int",
+   "label": "Image Retirement Age (seconds)",
+   "non_negative": 1,
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "issingle": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-02 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cargo",
+ "name": "Cargo Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}
