@@ -464,6 +464,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		image.db_set({"error": "boom", "build_log": "log"})
 
 		with (
+			patch.object(PilotImage, "get_boot_image"),
 			patch.object(PilotImage, "delete_atlas_image") as delete_atlas_image,
 			patch.object(PilotImage, "release_build_machine") as release_build_machine,
 			patch.object(PilotImage, "request_build_machine") as request_build_machine,
@@ -501,6 +502,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 
 		with (
 			patch.object(MachineDoc, "terminate") as terminate,
+			patch.object(PilotImage, "get_boot_image"),
 			patch.object(PilotImage, "delete_atlas_image"),
 			patch.object(PilotImage, "request_build_machine") as request_build_machine,
 		):
@@ -662,38 +664,16 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		self.assertNotIn("app", site_tags)
 		self.assertEqual(base_tags["has_site"], "0")
 
-	def restart(self, retries: int, automatic: bool) -> PilotImage:
+	def test_a_restart_whose_boot_image_is_gone_fails_before_deleting_anything(self):
 		image = self.image(status="Failed")
-		image.db_set("auto_retry_count", retries)
 
 		with (
-			patch.object(PilotImage, "delete_atlas_image"),
-			patch.object(PilotImage, "release_build_machine"),
-			patch.object(PilotImage, "request_build_machine"),
+			patch.object(PilotImage, "delete_atlas_image") as delete_atlas_image,
+			self.assertRaisesRegex(frappe.ValidationError, "was retired"),
 		):
-			image.restart_build(automatic=automatic)
+			image.restart_build()
 
-		return image
-
-	def test_an_automatic_restart_is_counted(self):
-		self.assertEqual(self.restart(retries=1, automatic=True).auto_retry_count, 2)
-
-	def test_a_restart_from_the_desk_leaves_the_retries_alone(self):
-		"""The scheduler gave up on it. An operator can still restart it, and only setting the
-		count lets the scheduler try it again."""
-		self.assertEqual(self.restart(retries=3, automatic=False).auto_retry_count, 3)
-
-	def test_the_retries_used_can_be_set_back(self):
-		image = self.image(status="Failed")
-		image.db_set("auto_retry_count", 3)
-
-		image.set_auto_retry_count(0)
-
-		self.assertEqual(frappe.db.get_value("Pilot Image", image.name, "auto_retry_count"), 0)
-
-	def test_the_retries_used_cannot_go_below_zero(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.image(status="Failed").set_auto_retry_count(-1)
+		delete_atlas_image.assert_not_called()
 
 	def start_latest_releases(
 		self,
