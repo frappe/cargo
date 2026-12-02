@@ -32,17 +32,31 @@ def get_assets_url(repo: str, app: str, branch: str, commit: str) -> str:
 	return f"{repo.removesuffix('.git')}/releases/download/{tag}/{app}-{commit}.tar.gz.sha256"
 
 
-def is_published(url: str) -> bool:
-	"""Whether a GitHub release file exists."""
+def is_published(url: str, use_cache: bool = True) -> bool:
+	"""Whether a GitHub release file exists. `use_cache=False` asks GitHub again."""
 	# The image starters ask on every run until the file is published, so keep each answer a while.
 	cache_key = f"cargo:prebuilt-assets:{url}"
-	exists = frappe.cache.get_value(cache_key)
+	exists = frappe.cache.get_value(cache_key) if use_cache else None
 	if exists is None:
-		# GitHub redirects a published file to its storage and answers 404 for a missing one.
-		exists = requests.head(url, timeout=10).is_redirect
+		exists = ask_github_if_published(url)
 		frappe.cache.set_value(cache_key, exists, expires_in_sec=600)
 
 	return exists
+
+
+def ask_github_if_published(url: str) -> bool:
+	# GitHub redirects a published file to its storage and answers 404 for a missing one.
+	response = requests.head(url, timeout=10)
+	if response.is_redirect:
+		return True
+
+	if response.status_code != 404:
+		frappe.log_error(
+			title="Could not check a release file on GitHub",
+			message=f"HEAD {url} answered {response.status_code}:\n{response.text[:1000]}",
+		)
+
+	return False
 
 
 def get_registry_releases(app: str) -> list[dict]:
