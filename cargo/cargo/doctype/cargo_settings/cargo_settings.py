@@ -46,7 +46,6 @@ class CargoSettings(Document):
 		last_usage_sample_at: DF.Datetime | None
 		letsencrypt_account_key: DF.Password | None
 		letsencrypt_email: DF.Data | None
-		max_auto_retry_count: DF.Int
 		max_storage_node_disk: DF.Int
 		one_click_repository_branch: DF.Data | None
 		one_click_repository_url: DF.Data | None

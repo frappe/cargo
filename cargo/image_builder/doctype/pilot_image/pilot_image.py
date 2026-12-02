@@ -53,7 +53,6 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 
 		app_commit: DF.Data
 		apps: DF.Table[PilotImageApp]
-		auto_retry_count: DF.Int
 		build_log: DF.Code | None
 		built_at: DF.Datetime | None
 		error: DF.LongText | None
@@ -110,7 +109,7 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 
 		if not snapshot_id:
 			frappe.throw(
-				_("The {0} image of Pilot {1} on Frappe {2} at {3} has not built yet.").format(
+				_("The {0} image of Pilot {1} on Frappe {2} at {3} has not built yet or was retired.").format(
 					boot_image_type, self.pilot_version, self.frappe_branch, self.frappe_commit[:7]
 				)
 			)
@@ -174,12 +173,13 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 		self.release_build_machine()
 
 	@frappe.whitelist()
-	def restart_build(self, automatic: bool = False) -> None:
-		"""Build this image again from the start, on a new machine. Only a restart by the
-		scheduler counts towards its automatic retries."""
+	def restart_build(self) -> None:
+		"""Build this image again from the start, on a new machine. Throws before anything is
+		deleted when the image it boots on is gone."""
 		if self.status != "Failed":
 			frappe.throw(_("Cannot restart a build that is not in 'Failed' status."))
 
+		self.get_boot_image()
 		self.delete_atlas_image()
 		self.release_failed_build_machine()
 
@@ -189,20 +189,8 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 		self.build_log = None
 		self.frappe_version = None
 		self.manually_failed = False
-		if automatic:
-			self.auto_retry_count += 1
 		self.save()
 		self.request_build_machine()
-
-	@frappe.whitelist()
-	def set_auto_retry_count(self, count: int) -> None:
-		"""Set how many automatic retries this image has used, such as 0 to let the scheduler
-		retry it again."""
-		if count < 0:
-			frappe.throw(_("Automatic retries cannot be below 0."))
-
-		self.auto_retry_count = count
-		self.save()
 
 	@flow
 	def _create_image(self):

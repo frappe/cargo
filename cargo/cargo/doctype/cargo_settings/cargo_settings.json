@@ -48,7 +48,6 @@
   "build_machine_memory",
   "column_break_build_machine",
   "keep_failed_build_machines",
-  "max_auto_retry_count",
   "one_click_image_section",
   "one_click_repository_url",
   "one_click_repository_branch",
@@ -248,14 +247,6 @@
    "label": "Keep Failed Build Machines"
   },
   {
-   "default": "3",
-   "description": "How often the scheduler restarts a failed Pilot Image before it leaves it Failed. Set Automatic Retries on the image lets the scheduler try it again.",
-   "fieldname": "max_auto_retry_count",
-   "fieldtype": "Int",
-   "label": "Max Automatic Retries",
-   "reqd": 1
-  },
-  {
    "fieldname": "connections_tab",
    "fieldtype": "Tab Break",
    "label": "Connections"
@@ -450,17 +441,20 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "images will retire if their newer versions are this seconds old",
+   "default": "3600",
+   "description": "Seconds a newer image must have been available at Atlas before the image it replaces is retired. This gives Atlas time to make the newer image warm, so one warm image is always left.",
    "fieldname": "image_retirement_age",
    "fieldtype": "Int",
-   "label": "Image Retirement Age"
+   "label": "Image Retirement Age (seconds)",
+   "non_negative": 1,
+   "reqd": 1
   }
  ],
  "grid_page_length": 50,
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-02 23:17:05.390134",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",

@@ -17,7 +17,6 @@
   "status",
   "error",
   "manually_failed",
-  "auto_retry_count",
   "section_break_snapshot",
   "snapshot_id",
   "built_at",
@@ -130,14 +129,6 @@
    "label": "Manually Failed"
   },
   {
-   "default": "0",
-   "description": "Restarts made by the scheduler. It stops at Max Automatic Retries in Cargo Settings. Set it with Set Automatic Retries.",
-   "fieldname": "auto_retry_count",
-   "fieldtype": "Int",
-   "label": "Automatic Retries",
-   "read_only": 1
-  },
-  {
    "description": "The frappe/frappe commit the image installs. A Base image created without one takes the branch's head commit.",
    "fieldname": "frappe_commit",
    "fieldtype": "Data",
@@ -213,7 +204,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-10-19 14:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Image Builder",
  "name": "Pilot Image",
