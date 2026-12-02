@@ -108,7 +108,7 @@ A build is one Pilot version on one Frappe commit of one branch. These jobs then
 
 | Job | Runs | Does |
 |---|---|---|
-| `start_base_images` | Every 2 hours | Reads the newest published Pilot release and the head commit of each branch, and starts a Base image for that pair if it has none. A new Pilot release and a new Frappe commit both lead to the same check, so each build starts once. A pair starts no image until the Pilot release ships `pilot.tar.gz`, which holds the compiled admin, and Frappe's CI publishes [prebuilt assets](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md) for the commit. Skipped while tracking is off. |
+| `start_base_images` | Every 12 hours | Reads the newest published Pilot release and the head commit of each branch, and starts a Base image for that pair if it has none. A new Pilot release and a new Frappe commit both lead to the same check, so each build starts once. A pair starts no image until the Pilot release ships `pilot.tar.gz`, which holds the compiled admin, and Frappe's CI publishes [prebuilt assets](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md) for the commit. Skipped while tracking is off. |
 | `start_site_image` | Every minute | Starts a Site image on the newest Completed Base image of each branch, if it has none. |
 | `start_app_images` | Every minute | For each row in **Signup Apps**, reads the app's newest stable release that runs on the newest Completed Site image of the row's branch, and starts an Apps image of it on that Site image if it has none. So a new Site image and a new release both rebuild the app. |
 | `retire_images` | Every minute | Retires replaced images. See below. |
