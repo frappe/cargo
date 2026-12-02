@@ -5,7 +5,7 @@ from frappe.model.document import Document
 
 
 class SignupApp(Document):
-	"""An app a new site can sign up with, built into Site and Apps images."""
+	"""An app a new site can sign up with, built into Apps images on one Frappe branch."""
 
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -16,6 +16,7 @@ class SignupApp(Document):
 		from frappe.types import DF
 
 		app: DF.Data
+		frappe_branch: DF.Data
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data

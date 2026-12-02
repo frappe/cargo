@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 from cargo.image_builder.doctype.pilot_image.pilot_image import start_base_images
@@ -37,6 +38,7 @@ class CargoSettings(Document):
 		compliance_apps: DF.Table[ComplianceApp]
 		first_storage_disk_growth_percent: DF.Percent
 		frappe_branches: DF.Table[FrappeBranch]
+		image_retirement_age: DF.Int
 		is_letsencrypt_staging: DF.Check
 		jwks_url: DF.Data
 		keep_failed_build_machines: DF.Check
@@ -51,9 +53,9 @@ class CargoSettings(Document):
 		pause_usage_report: DF.Check
 		region: DF.Data
 		region_id: DF.Int
-		signup_apps: DF.Table[SignupApp]
 		signing_key_id: DF.Data | None
 		signing_private_key: DF.Password | None
+		signup_apps: DF.Table[SignupApp]
 		storage_disk_min_hours_between_growth: DF.Float
 		storage_disk_predict_hours: DF.Int
 		storage_node_spread: DF.Literal["Separate hosts", "Off"]
@@ -67,6 +69,21 @@ class CargoSettings(Document):
 	def validate(self) -> None:
 		# Every consumer builds a domain from this, so it is canonicalised once, here.
 		self.wildcard_domain = (self.wildcard_domain or "").strip().strip(".").lower()
+		self.validate_signup_apps()
+
+	def validate_signup_apps(self) -> None:
+		branches = {row.branch for row in self.frappe_branches}
+		seen = set()
+		for row in self.signup_apps:
+			if row.frappe_branch not in branches:
+				frappe.throw(
+					_("Signup app {0} is on Frappe branch {1}, which is not listed.").format(
+						row.app, row.frappe_branch
+					)
+				)
+			if (row.app, row.frappe_branch) in seen:
+				frappe.throw(_("Signup app {0} is listed twice on {1}.").format(row.app, row.frappe_branch))
+			seen.add((row.app, row.frappe_branch))
 
 	@frappe.whitelist()
 	def build_base_images(self) -> list[str]:

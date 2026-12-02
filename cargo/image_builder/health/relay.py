@@ -6,8 +6,7 @@ import frappe
 import requests
 from frappe.utils import get_datetime, now_datetime
 
-from cargo.image_builder.doctype.pilot_image.apps import get_signup_apps
-from cargo.image_builder.doctype.pilot_image.pilot_image import get_frappe_branches, is_tracking_releases
+from cargo.image_builder.doctype.pilot_image.pilot_image import get_frappe_branches
 
 INGEST_PATH = "/v1/ingest"
 SHIP_TIMEOUT = 30
@@ -62,7 +61,7 @@ class Telemetry:
 			"frappe_branch": ("in", get_frappe_branches()),
 		}
 		if image_type == "Apps":
-			filters["signup_app"] = ("in", get_signup_apps())
+			filters["signup_app"] = ("in", frappe.get_all("Signup App", pluck="app"))
 
 		builds = frappe.get_all(
 			"Pilot Image",
@@ -143,7 +142,7 @@ class Telemetry:
 		"""How old the newest usable image is. A growing age says building has stopped,
 		which no failure ever reports. Without release tracking nothing builds on its own,
 		so no age is sent."""
-		if not is_tracking_releases():
+		if not frappe.db.get_single_value("Cargo Settings", "track_pilot_releases"):
 			return []
 
 		samples = []
