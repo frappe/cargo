@@ -28,21 +28,25 @@
   "image_build_tab",
   "release_tracking_section",
   "track_pilot_releases",
-  "frappe_branches",
-  "max_auto_retry_count",
   "update_pilot_in_base_image",
-  "one_click_image_section",
-  "one_click_repository_url",
-  "one_click_repository_branch",
-  "last_repository_refresh",
+  "image_retirement_age",
+  "column_break_releases",
+  "frappe_branches",
   "signup_apps_section",
   "signup_apps",
+  "compliance_apps_section",
   "compliance_apps",
   "build_machine_spec_section",
   "build_machine_disk_gb",
   "build_machine_cpu",
   "build_machine_memory",
+  "column_break_build_machine",
   "keep_failed_build_machines",
+  "one_click_image_section",
+  "one_click_repository_url",
+  "one_click_repository_branch",
+  "column_break_one_click",
+  "last_repository_refresh",
   "placement_tab",
   "storage_node_placement_section",
   "storage_node_spread",
@@ -103,7 +107,7 @@
    "reqd": 1
   },
   {
-   "description": "Webhook secret that central will authenticate cargo with \u2014\u00a0for events sent from a document.",
+   "description": "Webhook secret that central will authenticate cargo with — for events sent from a document.",
    "fieldname": "central_webhook_secret",
    "fieldtype": "Password",
    "in_list_view": 1,
@@ -196,7 +200,7 @@
   },
   {
    "default": "0",
-   "description": "Build every new Pilot prerelease and drop the oldest. Off by default.",
+   "description": "Start a Base image of each new Pilot release on the head of each Frappe branch. Site and Apps images follow it whether this is on or off.",
    "fieldname": "track_pilot_releases",
    "fieldtype": "Check",
    "label": "Track Pilot Releases"
@@ -237,14 +241,6 @@
    "label": "Keep Failed Build Machines"
   },
   {
-   "default": "3",
-   "description": "How often the scheduler restarts a failed Pilot Image before it leaves it Failed. Set Automatic Retries on the image lets the scheduler try it again.",
-   "fieldname": "max_auto_retry_count",
-   "fieldtype": "Int",
-   "label": "Max Automatic Retries",
-   "reqd": 1
-  },
-  {
    "fieldname": "connections_tab",
    "fieldtype": "Tab Break",
    "label": "Connections"
@@ -257,7 +253,7 @@
   {
    "fieldname": "release_tracking_section",
    "fieldtype": "Section Break",
-   "label": "Release Tracking"
+   "label": "Pilot Releases"
   },
   {
    "description": "Pilot images are built once for each of these branches.",
@@ -267,7 +263,7 @@
    "options": "Frappe Branch"
   },
   {
-   "description": "A Site image installs every app below on its bench. An Apps image takes one snapshot for each, with that app installed on the site. The apps an app requires come from the marketplace registry and are installed before it.",
+   "description": "Each app gets an Apps image on the newest Site image of its Frappe branch. The apps an app requires come from the marketplace registry and are installed before it.",
    "fieldname": "signup_apps_section",
    "fieldtype": "Section Break",
    "label": "Signup Apps"
@@ -356,7 +352,7 @@
   {
    "fieldname": "one_click_image_section",
    "fieldtype": "Section Break",
-   "label": "One Click Image"
+   "label": "One Click Images"
   },
   {
    "description": "The public https:// repository of one-click apps. Cargo clones it, moves it to the branch head on a refresh and builds each new app.",
@@ -381,13 +377,40 @@
    "fieldtype": "Table",
    "label": "Compliance Apps",
    "options": "Compliance App"
+  },
+  {
+   "fieldname": "column_break_releases",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Comma separated apps installed after a signup app in each of its Apps images.",
+   "fieldname": "compliance_apps_section",
+   "fieldtype": "Section Break",
+   "label": "Compliance Apps"
+  },
+  {
+   "fieldname": "column_break_build_machine",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_one_click",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "3600",
+   "description": "Seconds a newer image must have been available at Atlas before the image it replaces is retired. This gives Atlas time to make the newer image warm, so one warm image is always left.",
+   "fieldname": "image_retirement_age",
+   "fieldtype": "Int",
+   "label": "Image Retirement Age (seconds)",
+   "non_negative": 1,
+   "reqd": 1
   }
  ],
  "grid_page_length": 50,
- "index_web_pages_for_search": 1,
  "issingle": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",

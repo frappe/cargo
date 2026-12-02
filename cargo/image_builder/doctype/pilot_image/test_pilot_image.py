@@ -24,12 +24,10 @@ from cargo.image_builder.doctype.pilot_image.apps import (
 from cargo.image_builder.doctype.pilot_image.builder import Builder
 from cargo.image_builder.doctype.pilot_image.pilot_image import (
 	PilotImage,
-	has_prebuilt_assets,
-	retire_older_images,
-	retry_failed_images,
-	start_apps_images,
+	retire_images,
+	start_app_images,
 	start_base_images,
-	start_site_images,
+	start_site_image,
 )
 from cargo.testing import (
 	SETTINGS,
@@ -466,6 +464,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		image.db_set({"error": "boom", "build_log": "log"})
 
 		with (
+			patch.object(PilotImage, "get_boot_image"),
 			patch.object(PilotImage, "delete_atlas_image") as delete_atlas_image,
 			patch.object(PilotImage, "release_build_machine") as release_build_machine,
 			patch.object(PilotImage, "request_build_machine") as request_build_machine,
@@ -503,6 +502,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 
 		with (
 			patch.object(MachineDoc, "terminate") as terminate,
+			patch.object(PilotImage, "get_boot_image"),
 			patch.object(PilotImage, "delete_atlas_image"),
 			patch.object(PilotImage, "request_build_machine") as request_build_machine,
 		):
@@ -664,92 +664,16 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		self.assertNotIn("app", site_tags)
 		self.assertEqual(base_tags["has_site"], "0")
 
-	def retry_failed(self, fails: str | None = None) -> tuple[list[str], list[str]]:
-		"""Run the retry without committing, returning what it restarted and what it asked to
-		restart. The restart of image `fails` raises."""
-		asked: list[str] = []
-
-		def restart_build(image: PilotImage, automatic: bool = False) -> None:
-			asked.append(image.name)
-			if image.name == fails:
-				raise frappe.ValidationError("Atlas is down")
+	def test_a_restart_whose_boot_image_is_gone_fails_before_deleting_anything(self):
+		image = self.image(status="Failed")
 
 		with (
-			patch.object(PilotImage, "restart_build", autospec=True, side_effect=restart_build),
-			patch.object(frappe.db, "commit"),
-			patch.object(frappe.db, "rollback"),
+			patch.object(PilotImage, "delete_atlas_image") as delete_atlas_image,
+			self.assertRaisesRegex(frappe.ValidationError, "was retired"),
 		):
-			return retry_failed_images(), asked
+			image.restart_build()
 
-	def test_a_failed_image_type_of_the_latest_version_is_restarted(self):
-		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
-		self.image("Base", "Completed", version)
-		site = self.image("Site", "Failed", version)
-		develop = self.image("Base", "Failed", version, frappe_branch="develop")
-
-		restarted, _ = self.retry_failed()
-
-		self.assertEqual(sorted(restarted), sorted([site.name, develop.name]))
-
-	def test_a_build_in_progress_is_left_to_finish(self):
-		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
-		self.image("Base", "Completed", version)
-		self.image("Site", "Building", version)
-
-		self.assertEqual(self.retry_failed()[0], [])
-
-	def test_one_failed_restart_does_not_stop_the_others(self):
-		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
-		self.image("Base", "Completed", version)
-		site = self.image("Site", "Failed", version)
-		develop = self.image("Base", "Failed", version, frappe_branch="develop")
-
-		restarted, asked = self.retry_failed(fails=site.name)
-
-		self.assertEqual(sorted(asked), sorted([site.name, develop.name]))
-		self.assertEqual(restarted, [develop.name])
-
-	def test_an_image_retried_three_times_is_left_failed(self):
-		"""A build that fails the same way every time would rent a machine every minute."""
-		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
-		self.image("Site", "Failed", version).db_set("auto_retry_count", 3)
-		develop = self.image("Base", "Failed", version, frappe_branch="develop")
-		develop.db_set("auto_retry_count", 2)
-
-		self.assertEqual(self.retry_failed()[0], [develop.name])
-
-	def restart(self, retries: int, automatic: bool) -> PilotImage:
-		image = self.image(status="Failed")
-		image.db_set("auto_retry_count", retries)
-
-		with (
-			patch.object(PilotImage, "delete_atlas_image"),
-			patch.object(PilotImage, "release_build_machine"),
-			patch.object(PilotImage, "request_build_machine"),
-		):
-			image.restart_build(automatic=automatic)
-
-		return image
-
-	def test_an_automatic_restart_is_counted(self):
-		self.assertEqual(self.restart(retries=1, automatic=True).auto_retry_count, 2)
-
-	def test_a_restart_from_the_desk_leaves_the_retries_alone(self):
-		"""The scheduler gave up on it. An operator can still restart it, and only setting the
-		count lets the scheduler try it again."""
-		self.assertEqual(self.restart(retries=3, automatic=False).auto_retry_count, 3)
-
-	def test_the_retries_used_can_be_set_back(self):
-		image = self.image(status="Failed")
-		image.db_set("auto_retry_count", 3)
-
-		image.set_auto_retry_count(0)
-
-		self.assertEqual(frappe.db.get_value("Pilot Image", image.name, "auto_retry_count"), 0)
-
-	def test_the_retries_used_cannot_go_below_zero(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.image(status="Failed").set_auto_retry_count(-1)
+		delete_atlas_image.assert_not_called()
 
 	def start_latest_releases(
 		self,
@@ -780,14 +704,13 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 				return frappe.get_doc("Cargo Settings").build_base_images()
 			return start_base_images()
 
-	def start_sites(self, tracking: int = 1) -> list[str]:
-		frappe.db.set_single_value("Cargo Settings", "track_pilot_releases", tracking)
+	def start_sites(self) -> list[str]:
 		with (
 			patch.object(PilotImage, "after_insert"),
 			patch.object(frappe.db, "commit"),
 			patch.object(frappe.db, "rollback"),
 		):
-			return start_site_images()
+			return start_site_image()
 
 	def built_on(self, names: list[str]) -> list[tuple]:
 		return sorted(
@@ -866,15 +789,18 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		# Fresh names, so no answer cached by an earlier run stands in for the request.
 		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
 		commit = frappe.generate_hash(length=40)
-		image = {
-			"pilot_version": version,
-			"frappe_branch": "version-16",
-			"frappe_commit": commit,
-			"image_type": "Base",
-		}
+		set_frappe_branches(("version-16",))
+		frappe.db.set_single_value("Cargo Settings", "track_pilot_releases", 1)
 
-		with patch(f"{APPS}.requests.head", return_value=MagicMock(is_redirect=True)) as head:
-			self.assertTrue(has_prebuilt_assets(image))
+		with (
+			patch(f"{APPS}.requests.head", return_value=MagicMock(is_redirect=True)) as head,
+			patch(f"{CONTROLLER}.get_latest_pilot_release", return_value=version),
+			patch(f"{CONTROLLER}.get_frappe_head_commit", return_value=commit),
+			patch.object(PilotImage, "after_insert"),
+			patch.object(frappe.db, "commit"),
+			patch.object(frappe.db, "rollback"),
+		):
+			self.assertEqual(len(start_base_images()), 1)
 
 		self.assertEqual(
 			[call.args[0] for call in head.call_args_list],
@@ -885,7 +811,6 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		)
 
 	def test_a_build_that_already_has_a_base_image_is_not_started_again(self):
-		"""Retrying a failed one is the retry job's work."""
 		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
 		self.image("Base", "Failed", version)
 		self.image("Base", "Completed", version, frappe_branch="develop")
@@ -920,8 +845,13 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
 
 		self.assertEqual(self.start_latest_releases(version, tracking=0), [])
-		self.assertEqual(self.start_sites(tracking=0), [])
 		self.assertFalse(frappe.db.exists("Pilot Image", {"pilot_version": version}))
+
+	def test_site_images_start_while_tracking_is_off(self):
+		frappe.db.set_single_value("Cargo Settings", "track_pilot_releases", 0)
+		self.image("Base", "Completed")
+
+		self.assertEqual(len(self.start_sites()), 1)
 
 	def test_base_images_are_built_from_settings_while_tracking_is_off(self):
 		version = f"v9.9.9-{frappe.generate_hash(length=6)}"
@@ -953,12 +883,10 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		self,
 		releases: dict[str, str | None] | None = None,
 		without_assets: tuple[str, ...] = (),
-		site: PilotImage | None = None,
 	) -> list[str]:
 		"""Start Apps images, where `releases` maps an app to its newest compatible commit, or to None
 		when it has no compatible release, and the apps in `without_assets` published no assets."""
 		releases = releases or {}
-		build = site.build_apps_images if site else start_apps_images
 
 		def newest_compatible(app: str, frappe_version: str) -> AppRelease | None:
 			commit = releases.get(app, f"{app}-commit")
@@ -966,7 +894,6 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 				app, "1.0.0", f"https://github.com/frappe/{app}", commit, "version-16", REQUIRES.get(app, ())
 			)
 
-		frappe.db.set_single_value("Cargo Settings", "track_pilot_releases", 1)
 		with (
 			patch(f"{CONTROLLER}.get_latest_compatible_release", side_effect=newest_compatible),
 			patch(f"{APPS}.get_latest_compatible_release", side_effect=newest_compatible),
@@ -978,7 +905,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			patch.object(frappe.db, "commit"),
 			patch.object(frappe.db, "rollback"),
 		):
-			return build()
+			return start_app_images()
 
 	def completed_site(self, frappe_branch: str = "version-16", frappe_commit: str = COMMIT) -> PilotImage:
 		site = self.image("Site", "Completed", frappe_branch=frappe_branch, frappe_commit=frappe_commit)
@@ -997,6 +924,18 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 				for name in started
 			),
 			[("erpnext", "erpnext-commit", NEW_COMMIT), ("helpdesk", "helpdesk-commit", NEW_COMMIT)],
+		)
+
+	def test_an_app_gets_apps_images_only_on_its_own_frappe_branch(self):
+		set_signup_apps(("erpnext",), frappe_branch="develop")
+		self.completed_site()
+		develop_site = self.completed_site(frappe_branch="develop")
+
+		started = self.start_apps()
+
+		self.assertEqual(
+			[frappe.db.get_value("Pilot Image", name, "frappe_branch") for name in started],
+			[develop_site.frappe_branch],
 		)
 
 	def test_an_app_without_a_compatible_release_gets_no_image(self):
@@ -1145,168 +1084,10 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 			("erpnext-new-commit", NEW_COMMIT),
 		)
 
-	def test_a_chosen_site_image_rebuilds_a_release_that_has_an_image(self):
-		set_signup_apps(("erpnext",))
-		self.image("Apps", "Completed", signup_app="erpnext")
-		self.completed_site(frappe_commit=NEW_COMMIT)
-		older_site = self.completed_site(frappe_commit=frappe.generate_hash(length=40))
-
-		started = self.start_apps(site=older_site)
-
-		self.assertEqual(
-			frappe.db.get_value("Pilot Image", started[0], ["app_commit", "frappe_commit"]),
-			("erpnext-commit", older_site.frappe_commit),
-		)
-
-	def test_a_release_is_not_built_twice_on_a_chosen_site_image(self):
-		set_signup_apps(("erpnext",))
-		site = self.completed_site()
-		self.start_apps()
-
-		self.assertEqual(self.start_apps(site=site), [])
-
-	def test_apps_images_are_built_only_on_a_completed_site_image(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.image("Site", "Building").build_apps_images()
-		with self.assertRaises(frappe.ValidationError):
-			self.image("Base", "Completed").build_apps_images()
-
 	def test_no_apps_image_starts_before_a_site_image_completes(self):
 		self.image("Site", "Building")
 
 		self.assertEqual(self.start_apps(), [])
-
-	def test_the_newest_apps_image_of_each_app_is_retried(self):
-		set_signup_apps(("erpnext",))
-		older = self.image("Apps", "Failed", signup_app="erpnext")
-		frappe.db.set_value("Pilot Image", older.name, "creation", "2000-01-01", update_modified=False)
-		newest = self.image("Apps", "Failed", signup_app="erpnext", frappe_commit=NEW_COMMIT)
-
-		restarted, _ = self.retry_failed()
-
-		self.assertIn(newest.name, restarted)
-		self.assertNotIn(older.name, restarted)
-
-	def apps_release(self, day: int, status: str = "Completed") -> PilotImage:
-		"""An Apps image of erpnext's own release, made on `day` of a month no other test reaches."""
-		image = self.image("Apps", status, frappe_commit=f"{day:040d}", signup_app="erpnext")
-		frappe.db.set_value(
-			"Pilot Image", image.name, "creation", f"2099-01-{day:02d}", update_modified=False
-		)
-		return image
-
-	def test_each_app_keeps_its_newest_image(self):
-		set_signup_apps(("erpnext",))
-		oldest = self.apps_release(1)
-		newest = self.apps_release(2)
-
-		asked = self.retire_older()
-
-		self.assertIn(oldest.name, asked)
-		self.assertNotIn(newest.name, asked)
-
-	def test_an_app_with_no_completed_image_keeps_its_images(self):
-		set_signup_apps(("erpnext",))
-		failed = self.apps_release(1, status="Failed")
-
-		self.assertNotIn(failed.name, self.retire_older())
-
-	def test_retiring_an_old_build_keeps_the_apps_images_built_on_it(self):
-		"""An Apps image is a full disk, so it outlives the Site image it booted on."""
-		oldest = self.release(1)
-		apps = self.image("Apps", "Completed", oldest.pilot_version, signup_app="erpnext")
-		[self.release(day) for day in (2, 3, 4)]
-
-		asked = self.retire_older()
-
-		self.assertIn(oldest.name, asked)
-		self.assertNotIn(apps.name, asked)
-
-	def release(self, day: int, status: str = "Completed", image_type: str = "Base") -> PilotImage:
-		"""An image of its own Pilot release, made on `day` of a month no other test reaches."""
-		image = self.image(image_type, status, f"v9.9.{day}-{frappe.generate_hash(length=6)}")
-		frappe.db.set_value(
-			"Pilot Image", image.name, "creation", f"2099-01-{day:02d}", update_modified=False
-		)
-
-		return image
-
-	def retire_older(self) -> list[str]:
-		"""Run the retire job, recording what it asks to retire instead of deleting anything."""
-		asked: list[str] = []
-		with (
-			patch.object(
-				PilotImage, "retire", autospec=True, side_effect=lambda image: asked.append(image.name)
-			),
-			patch.object(frappe.db, "commit"),
-			patch.object(frappe.db, "rollback"),
-		):
-			retire_older_images()
-
-		return asked
-
-	def test_only_the_three_newest_releases_are_kept(self):
-		oldest = self.release(1)
-		newer = [self.release(day) for day in (2, 3, 4)]
-
-		asked = self.retire_older()
-
-		self.assertIn(oldest.name, asked)
-		for image in newer:
-			self.assertNotIn(image.name, asked)
-
-	def test_each_frappe_branch_keeps_its_own_three_newest_builds(self):
-		oldest = self.release(1)
-		[self.release(day) for day in (2, 3, 4)]
-		develop = self.image("Base", "Completed", frappe_branch="develop")
-		frappe.db.set_value("Pilot Image", develop.name, "creation", "2099-01-01", update_modified=False)
-
-		asked = self.retire_older()
-
-		self.assertIn(oldest.name, asked)
-		self.assertNotIn(develop.name, asked)
-
-	def test_a_new_frappe_commit_counts_as_a_newer_build_of_the_same_release(self):
-		oldest = self.release(1)
-		for day, commit in ((2, NEW_COMMIT), (3, "c" * 40), (4, "d" * 40)):
-			image = self.image("Base", "Completed", oldest.pilot_version, frappe_commit=commit)
-			frappe.db.set_value(
-				"Pilot Image", image.name, "creation", f"2099-01-{day:02d}", update_modified=False
-			)
-
-		self.assertIn(oldest.name, self.retire_older())
-
-	def test_a_newer_release_that_has_not_built_is_not_retired(self):
-		"""It is still being retried, and does not count as one of the three."""
-		oldest = self.release(1)
-		[self.release(day) for day in (2, 3, 4)]
-		unbuilt = self.release(5, status="Failed")
-
-		asked = self.retire_older()
-
-		self.assertIn(oldest.name, asked)
-		self.assertNotIn(unbuilt.name, asked)
-
-	def test_an_old_build_in_progress_is_not_retired(self):
-		building = self.release(1, status="Building")
-		[self.release(day) for day in (2, 3, 4)]
-
-		self.assertNotIn(building.name, self.retire_older())
-
-	def test_an_old_site_image_an_apps_image_still_boots_on_is_kept(self):
-		"""Retrying the Apps image needs that exact Site image."""
-		site = self.release(1, image_type="Site")
-		self.image("Apps", "Failed", site.pilot_version)
-		[self.release(day) for day in (2, 3, 4)]
-
-		self.assertNotIn(site.name, self.retire_older())
-
-	def test_an_old_site_image_is_retired_once_its_apps_images_have_built(self):
-		site = self.release(1, image_type="Site")
-		self.image("Apps", "Completed", site.pilot_version)
-		[self.release(day) for day in (2, 3, 4)]
-
-		self.assertIn(site.name, self.retire_older())
 
 	def test_retiring_deletes_the_atlas_images_first(self):
 		image = self.image(status="Completed")
@@ -1332,40 +1113,114 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.image(status="Building").retire()
 
-	def test_a_release_none_of_whose_builds_finished_is_retried(self):
-		"""The newest release, not the newest that built, is the one left to recover."""
-		self.release(1)
-		unbuilt = self.release(2, status="Failed")
-
-		restarted, _ = self.retry_failed()
-
-		self.assertEqual(restarted, [unbuilt.name])
-
-	def later_image_of(self, release: PilotImage, day: int, image_type: str) -> PilotImage:
-		"""Another image of an existing release, made by hand on a later `day`."""
-		image = self.image(image_type, "Failed", release.pilot_version)
-		frappe.db.set_value(
-			"Pilot Image", image.name, "creation", f"2099-01-{day:02d}", update_modified=False
+	def aged_image(
+		self,
+		day: int,
+		status: str = "Completed",
+		image_type: str = "Base",
+		available_hours: int = 2,
+		**fields,
+	) -> PilotImage:
+		"""An image made on `day` of a month no other test reaches, available at Atlas for `available_hours`."""
+		image = self.image(image_type, status, f"v9.9.{day}-{frappe.generate_hash(length=6)}", **fields)
+		built_at = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-available_hours)
+		image.db_set(
+			{"creation": f"2099-02-{day:02d}", "built_at": built_at if status == "Completed" else None},
+			update_modified=False,
 		)
-
 		return image
 
-	def test_building_an_older_release_again_does_not_make_it_the_newest(self):
-		"""A release is placed by its first image, so the newest release is still retried."""
-		older = self.release(1)
-		unbuilt = self.release(2, status="Failed")
-		self.later_image_of(older, 3, "Site")
+	def retire(self) -> list[str]:
+		"""Run the retire job with an hour of retirement age, recording what it asks to retire."""
+		frappe.db.set_single_value("Cargo Settings", "image_retirement_age", 3600)
+		asked: list[str] = []
+		with (
+			patch.object(
+				PilotImage, "retire", autospec=True, side_effect=lambda image: asked.append(image.name)
+			),
+			patch.object(frappe.db, "commit"),
+			patch.object(frappe.db, "rollback"),
+		):
+			retire_images()
 
-		restarted, _ = self.retry_failed()
+		return asked
 
-		self.assertEqual(restarted, [unbuilt.name])
+	def test_an_image_is_retired_once_its_successor_is_past_the_retirement_age(self):
+		older = self.aged_image(1)
+		successor = self.aged_image(2)
 
-	def test_an_older_release_built_again_is_still_retired(self):
-		oldest = self.release(1)
-		[self.release(day) for day in (2, 3, 4)]
-		rebuilt = self.later_image_of(oldest, 5, "Site")
+		asked = self.retire()
 
-		asked = self.retire_older()
+		self.assertIn(older.name, asked)
+		self.assertNotIn(successor.name, asked)
 
-		self.assertIn(oldest.name, asked)
-		self.assertIn(rebuilt.name, asked)
+	def test_an_image_is_kept_while_its_successor_is_younger_than_the_retirement_age(self):
+		older = self.aged_image(1)
+		self.aged_image(2, available_hours=0)
+
+		self.assertNotIn(older.name, self.retire())
+
+	def test_a_newer_successor_still_warming_up_does_not_retire_the_aged_one(self):
+		older = self.aged_image(1)
+		aged = self.aged_image(2)
+		warming = self.aged_image(3, available_hours=0)
+
+		asked = self.retire()
+
+		self.assertIn(older.name, asked)
+		self.assertNotIn(aged.name, asked)
+		self.assertNotIn(warming.name, asked)
+
+	def test_each_kind_of_image_has_its_own_successor(self):
+		site = self.aged_image(1, image_type="Site")
+		self.aged_image(2)
+
+		self.assertNotIn(site.name, self.retire())
+
+	def test_each_signup_app_has_its_own_successor(self):
+		set_signup_apps(("erpnext", "helpdesk"))
+		helpdesk = self.aged_image(1, image_type="Apps", signup_app="helpdesk")
+		older_erpnext = self.aged_image(2, image_type="Apps", signup_app="erpnext")
+		self.aged_image(3, image_type="Apps", signup_app="erpnext")
+
+		asked = self.retire()
+
+		self.assertIn(older_erpnext.name, asked)
+		self.assertNotIn(helpdesk.name, asked)
+
+	def test_an_older_failed_image_is_retired_and_one_in_progress_is_not(self):
+		failed = self.aged_image(1, status="Failed")
+		building = self.aged_image(2, status="Building")
+		self.aged_image(3)
+
+		asked = self.retire()
+
+		self.assertIn(failed.name, asked)
+		self.assertNotIn(building.name, asked)
+
+	def test_a_failed_image_newer_than_the_successor_is_kept(self):
+		self.aged_image(1)
+		failed = self.aged_image(2, status="Failed")
+
+		self.assertNotIn(failed.name, self.retire())
+
+	def test_a_base_image_a_site_image_is_building_on_is_kept(self):
+		older = self.aged_image(1)
+		self.image("Site", "Building", older.pilot_version)
+		self.aged_image(2)
+
+		self.assertNotIn(older.name, self.retire())
+
+	def test_a_site_image_an_apps_image_is_building_on_is_kept(self):
+		older = self.aged_image(1, image_type="Site")
+		self.image("Apps", "Provisioning", older.pilot_version)
+		self.aged_image(2, image_type="Site")
+
+		self.assertNotIn(older.name, self.retire())
+
+	def test_a_base_image_is_retired_once_the_site_image_on_it_has_built(self):
+		older = self.aged_image(1)
+		self.image("Site", "Completed", older.pilot_version)
+		self.aged_image(2)
+
+		self.assertIn(older.name, self.retire())
