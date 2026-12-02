@@ -12,7 +12,7 @@ A **Pilot Image** is one build machine and the one Atlas image it was snapshotte
 |---|---|---|
 | Base | Ubuntu 26.04 minimal, or the newest Completed Base image of its branch while **Update Pilot In Base Image** is on | The bench user, Pilot, and the bench `default-bench` initialised at `frappe_commit`. No site. |
 | Site | The Base image of its build | A bare site `site.local` with no apps. |
-| Apps | The newest Site image of its branch when it was created | One signup app and the apps it requires, installed on the site. |
+| Apps | The newest Completed Site image of its signup app's Frappe branch | One signup app and the apps it requires, installed on the site. |
 
 | Field | Meaning |
 |---|---|
@@ -29,7 +29,7 @@ These six fields together are the identity, in a unique database constraint. The
 
 Set `wildcard_domain` in Cargo Settings before you build. The hostname aliases are built from it, and a build stops with an error when it is empty.
 
-List the apps in **Signup Apps** in Cargo Settings, such as `erpnext` or `helpdesk`. Each gets its own Apps image. Cargo reads the apps each one requires from the marketplace registry and installs them first, so `hrms` brings `erpnext`. Pilot keeps that registry in `system/registry-cache` and refreshes it on its own.
+List the apps in **Signup Apps** in Cargo Settings, such as `erpnext` or `helpdesk`, each with the **Frappe Branch** it builds on. An app builds only on that branch; list it again to build it on another. Each gets its own Apps image. Cargo reads the apps each one requires from the marketplace registry and installs them first, so `hrms` brings `erpnext`. Pilot keeps that registry in `system/registry-cache` and refreshes it on its own.
 
 Use Pilot `v0.0.32-pre-alpha` or later. Earlier releases have no Central bootstrap state, and their production setup does not enable nginx at boot.
 
@@ -53,7 +53,7 @@ Running is not the same as booted. Before it sends the script, the build waits u
 
 The build log streams into the record while the script runs.
 
-A failed build records the failing step, destroys the build machine, and sets the image to Failed. Build again to retry. While **Keep Failed Build Machines** is on in Cargo Settings, the machine of a failed build, and of a build that is restarted, keeps running to debug over SSH. Once it is off, an hourly job terminates every build machine whose image is not still building on it.
+A failed build records the failing step, destroys the build machine, and sets the image to Failed. Nothing retries it on its own: use **Restart Build** on the image. A restart throws before it deletes anything when the image it boots on has been retired. While **Keep Failed Build Machines** is on in Cargo Settings, the machine of a failed build, and of a build that is restarted, keeps running to debug over SSH. Once it is off, an hourly job terminates every build machine whose image is not still building on it.
 
 Cargo holds the private key only while the machine is being baked, and drops it when the script ends.
 
@@ -102,25 +102,26 @@ The aliases are written after `pilot setup production`, so `pilot setup central`
 
 ## Release tracking
 
-Cargo can follow Pilot itself. Turn on **Track Pilot Releases** in Cargo Settings. It is off by default, and a person or another system can turn it on.
+Cargo can follow Pilot itself. Turn on **Track Pilot Releases** in Cargo Settings. It is off by default, and a person or another system can turn it on. Tracking only starts Base images; Site and Apps images follow every completed Base image whether it is on or off.
 
 A build is one Pilot version on one Frappe commit of one branch. These jobs then run:
 
 | Job | Runs | Does |
 |---|---|---|
-| `start_base_images` | Every 2 hours | Reads the newest published Pilot release and the head commit of each branch, and starts a Base image for that pair if it has none. A new Pilot release and a new Frappe commit both lead to the same check, so each build starts once. A pair starts no image until the Pilot release ships `pilot.tar.gz`, which holds the compiled admin, and Frappe's CI publishes [prebuilt assets](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md) for the commit. |
-| `start_site_images` | Every minute | Starts a Site image on the newest Completed Base image of each branch, if it has none. |
-| `start_apps_images` | Every minute | For each signup app, reads its newest stable release that runs on the newest Completed Site image of each branch. If that Site image has no Apps image of that release and every app it installs, with what it requires, has [prebuilt assets](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md) for its commit, it starts one on that Site image. A release starts no image until all of these assets are published, or while a requirement has no stable release. So a new Site image and a new release both rebuild the app. |
-| `retry_failed_images` | Every minute | Restarts the failed Base and Site images of the newest build on each branch, and the newest Apps image of each signup app, up to **Max Automatic Retries** times each. |
-| `retire_older_images` | Every minute | Keeps the Base and Site images of the 3 newest completed builds on each branch, and the 3 newest completed Apps images of each signup app. It retires the older ones. An older Site image stays until every Apps image that boots on it has built, so a failed Apps image can still be retried. |
+| `start_base_images` | Every 2 hours | Reads the newest published Pilot release and the head commit of each branch, and starts a Base image for that pair if it has none. A new Pilot release and a new Frappe commit both lead to the same check, so each build starts once. A pair starts no image until the Pilot release ships `pilot.tar.gz`, which holds the compiled admin, and Frappe's CI publishes [prebuilt assets](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md) for the commit. Skipped while tracking is off. |
+| `start_site_image` | Every minute | Starts a Site image on the newest Completed Base image of each branch, if it has none. |
+| `start_app_images` | Every minute | For each row in **Signup Apps**, reads the app's newest stable release that runs on the newest Completed Site image of the row's branch, and starts an Apps image of it on that Site image if it has none. So a new Site image and a new release both rebuild the app. |
+| `retire_images` | Every minute | Retires replaced images. See below. |
 
-Every Pilot release is a prerelease today, so `start_base_images` reads the release list and not `releases/latest`. It asks GitHub without a token, which permits 60 calls an hour. `start_apps_images` reads releases from the local registry. It asks GitHub only for the asset checksum file of each app that a release with no Apps image installs. This is a release download and not an API call, and Cargo keeps each answer for 10 minutes.
+Every Pilot release is a prerelease today, so `start_base_images` reads the release list and not `releases/latest`. It asks GitHub without a token, which permits 60 calls an hour.
 
-A build is newest by the time Cargo first created an image for it. Each snapshot is a full disk, so an Apps image keeps working after the Site image it booted on is retired.
+## Retirement
 
-Retiring deletes the Atlas image and then marks the record Retired. The record changes last, so a failed Atlas call cannot leave an image behind. An image that is building is never retired. Atlas does not refuse an image that a machine still uses: it archives the image and reclaims it when the last machine goes.
+Each kind of image has its own line: Base and Site on each branch, and Apps for each signup app of the branch. The successor of a line is its newest Completed image that Atlas has had available for at least **Image Retirement Age** seconds, so Atlas has made it warm. Every Completed or Failed image of the line created before the successor is retired. One warm image of each line is always left, and newer images are never touched.
 
-While tracking is off, no image is started.
+An image is kept while a build boots on it: a Base image while a Site image of its build is in progress, and a Site image while an Apps image of its build is. Each snapshot is a full disk, so an Apps image keeps working after the Site image it booted on is retired.
+
+Retiring deletes the Atlas image and then marks the record Retired. The record changes last, so a failed Atlas call cannot leave an image behind, and the next run tries again. An image that is building is never retired. Atlas does not refuse an image that a machine still uses: it archives the image and reclaims it when the last machine goes.
 
 ## Snapshot flags
 

@@ -127,18 +127,17 @@ class IntegrationTestPilotImageTelemetry(IntegrationTestCase):
 
 		self.assertEqual(self.samples("newest_completed_age_seconds"), [])
 
-	def test_a_failure_says_where_and_why_and_how_often(self):
+	def test_a_failure_says_where_and_why(self):
 		failed = self.image(
 			"Apps",
 			status="Failed",
-			auto_retry_count=3,
 			error="Run Provision Script\nTraceback (most recent call last):\n  ...\nSshError: bench build failed\n",
 		)
 
 		sample = next(
 			sample for sample in self.samples("failed_attempts") if sample["labels"]["image"] == failed.name
 		)
-		self.assertEqual(sample["value"], 3)
+		self.assertEqual(sample["value"], 1)
 		self.assertEqual(sample["labels"]["stage"], "Run Provision Script")
 		self.assertEqual(sample["labels"]["reason"], "SshError: bench build failed")
 		self.assertEqual(sample["labels"]["manually_failed"], "0")

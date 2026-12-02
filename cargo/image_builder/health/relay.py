@@ -21,7 +21,6 @@ BUILD_FIELDS = [
 	"signup_app",
 	"pilot_version",
 	"status",
-	"auto_retry_count",
 	"manually_failed",
 	"error",
 	"built_at",
@@ -83,7 +82,7 @@ class Telemetry:
 		return latest_builds
 
 	def get_recent_failed_builds(self) -> list[dict]:
-		"""Builds that failed in the last week, with how many automatic retries they used."""
+		"""Builds that failed in the last week."""
 		return frappe.get_all(
 			"Pilot Image",
 			filters={"status": "Failed", "modified": (">", self.now - RECENT_FAILURES)},
@@ -164,7 +163,7 @@ class Telemetry:
 		return samples
 
 	def get_failure_samples(self) -> list[dict]:
-		"""One sample per recent failure, valued at its automatic retries. The error is the
+		"""One sample of 1 per recent failure. The error is the
 		failed stage, then the traceback: its first line says where and its last line why."""
 		samples = []
 		for build in self.get_recent_failed_builds():
@@ -176,7 +175,7 @@ class Telemetry:
 			labels["stage"] = stage[:140]
 			labels["reason"] = reason[:200]
 			labels["manually_failed"] = "1" if build.manually_failed else "0"
-			samples.append(self.make_sample("failed_attempts", build.auto_retry_count, labels))
+			samples.append(self.make_sample("failed_attempts", 1, labels))
 
 		return samples
 
