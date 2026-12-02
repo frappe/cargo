@@ -114,16 +114,6 @@ def get_release_at(app: str, commit: str) -> AppRelease:
 	frappe.throw(_("{0} has no release at commit {1}.").format(app, commit))
 
 
-def get_signup_apps() -> list[str]:
-	"""The signup apps listed in Cargo Settings."""
-	return frappe.get_all(
-		"Signup App",
-		filters={"parenttype": "Cargo Settings", "parentfield": "signup_apps"},
-		pluck="app",
-		order_by="idx asc",
-	)
-
-
 def get_compliance_apps(signup_app: str) -> list[str]:
 	"""The compliance apps Cargo Settings lists for `signup_app`."""
 	compliance_apps = frappe.db.get_value(

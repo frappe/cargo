@@ -56,8 +56,8 @@ def set_frappe_branches(branches: tuple[str, ...]) -> None:
 	set_settings_rows("frappe_branches", "Frappe Branch", "branch", branches)
 
 
-def set_signup_apps(apps: tuple[str, ...]) -> None:
-	set_settings_rows("signup_apps", "Signup App", "app", apps)
+def set_signup_apps(apps: tuple[str, ...], frappe_branch: str = FRAPPE_BRANCHES[0]) -> None:
+	set_settings_rows("signup_apps", "Signup App", "app", apps, frappe_branch=frappe_branch)
 
 
 def set_compliance_apps(compliance_apps: dict[str, str]) -> None:
@@ -77,7 +77,9 @@ def set_compliance_apps(compliance_apps: dict[str, str]) -> None:
 		).db_insert()
 
 
-def set_settings_rows(parentfield: str, doctype: str, column: str, values: tuple[str, ...]) -> None:
+def set_settings_rows(
+	parentfield: str, doctype: str, column: str, values: tuple[str, ...], **fields: str
+) -> None:
 	"""Replace the rows of a Cargo Settings table, without saving the whole Single."""
 	frappe.db.delete(doctype, {"parenttype": "Cargo Settings", "parentfield": parentfield})
 	for index, value in enumerate(values, start=1):
@@ -89,6 +91,7 @@ def set_settings_rows(parentfield: str, doctype: str, column: str, values: tuple
 				"parentfield": parentfield,
 				"idx": index,
 				column: value,
+				**fields,
 			}
 		).db_insert()
 

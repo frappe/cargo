@@ -29,3 +29,18 @@ class IntegrationTestCargoSettings(IntegrationTestCase):
 		settings.validate()
 
 		self.assertEqual(settings.wildcard_domain, "")
+
+	def test_a_signup_app_must_be_on_a_listed_frappe_branch(self) -> None:
+		settings = frappe.get_doc("Cargo Settings")
+		settings.append("signup_apps", {"app": "erpnext", "frappe_branch": "version-14"})
+
+		with self.assertRaises(frappe.ValidationError):
+			settings.validate()
+
+	def test_a_signup_app_is_listed_once_per_frappe_branch(self) -> None:
+		settings = frappe.get_doc("Cargo Settings")
+		row = settings.signup_apps[0]
+		settings.append("signup_apps", {"app": row.app, "frappe_branch": row.frappe_branch})
+
+		with self.assertRaises(frappe.ValidationError):
+			settings.validate()

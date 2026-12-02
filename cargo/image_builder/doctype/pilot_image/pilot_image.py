@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 import json
 import typing
+from datetime import datetime
 
 import frappe
 from cloudtoolkit.pipeline.doctype.pipeline.decorators import flow, task
@@ -10,8 +11,7 @@ from cloudtoolkit.pipeline.utils import deadlock_retry
 from cloudtoolkit.ssh.client import read_script
 from cloudtoolkit.ssh.output_log import OutputLog
 from frappe import _
-from frappe.query_builder import Order
-from frappe.query_builder.functions import Min
+from frappe.utils import add_to_date, now_datetime
 
 from cargo.atlas_client import PILOT_IMAGE_OS_TAGS, base_image_id
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
@@ -21,7 +21,6 @@ from cargo.image_builder.doctype.pilot_image.apps import (
 	get_assets_url,
 	get_latest_compatible_release,
 	get_release_at,
-	get_signup_apps,
 	is_published,
 )
 from cargo.image_builder.doctype.pilot_image.builder import PROVISION_TIMEOUT, Builder
@@ -34,10 +33,7 @@ from cargo.image_builder.doctype.pilot_image.releases import (
 )
 
 if typing.TYPE_CHECKING:
-	from collections.abc import Iterable
-
 	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
-	from cargo.image_builder.doctype.pilot_image.apps import AppRelease
 
 # The readiness probes run in the task too.
 BUILD_TIMEOUT = PROVISION_TIMEOUT + 60
@@ -208,14 +204,6 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 		self.auto_retry_count = count
 		self.save()
 
-	@frappe.whitelist()
-	def build_apps_images(self) -> list[str]:
-		"""Build each signup app's newest release on this Site image."""
-		if self.image_type != "Site" or self.status != "Completed":
-			frappe.throw(_("Apps images can only be built on a Completed Site image."))
-
-		return start_apps_images_on(self)
-
 	@flow
 	def _create_image(self):
 		# Pinned first: the provision script fetches the releases pinned here.
@@ -256,6 +244,24 @@ class PilotImage(BuildMachineOwner, PipelineBuilder):
 				)
 
 		self.save()
+
+	@property
+	def has_build_booting_on_it(self) -> bool:
+		"""Whether a Site image is building on this Base image, or an Apps image on this Site image."""
+		child_type = {"Base": "Site", "Site": "Apps"}.get(self.image_type)
+		return bool(
+			child_type
+			and frappe.db.exists(
+				"Pilot Image",
+				{
+					"image_type": child_type,
+					"pilot_version": self.pilot_version,
+					"frappe_branch": self.frappe_branch,
+					"frappe_commit": self.frappe_commit,
+					"status": ("in", ("Provisioning", "Building", "Snapshotting")),
+				},
+			)
+		)
 
 	@property
 	def is_warm_image(self) -> bool:
@@ -342,33 +348,9 @@ def get_newest_completed_image(image_type: str, frappe_branch: str) -> dict | No
 	)
 
 
-def get_builds(frappe_branch: str, completed_only: bool = False) -> list[dict]:
-	"""The Pilot version and Frappe commit pairs of the Base and Site images on `frappe_branch`,
-	newest first. A pair is placed by its first image, so building an older pair again does
-	not make it the newest."""
-	image = frappe.qb.DocType("Pilot Image")
-	query = (
-		frappe.qb.from_(image)
-		.select(image.pilot_version, image.frappe_commit, Min(image.creation).as_("first_created"))
-		.where(image.frappe_branch == frappe_branch)
-		.where(image.image_type.isin(["Base", "Site"]))
-		.groupby(image.pilot_version, image.frappe_commit)
-		.orderby(Min(image.creation), order=Order.desc)
-	)
-	if completed_only:
-		query = query.where(image.status == "Completed")
-
-	return query.run(as_dict=True)
-
-
-def is_tracking_releases() -> bool:
-	return bool(frappe.db.get_single_value("Cargo Settings", "track_pilot_releases"))
-
-
 def start_image(image: dict[str, str]) -> str | None:
 	"""Insert `image`, which rents its build machine, unless it already has a build. Returns
 	the image started."""
-	# A failed build is retried by `retry_failed_images`.
 	if frappe.db.exists("Pilot Image", image):
 		return None
 
@@ -394,7 +376,7 @@ def start_base_images(force: bool = False) -> list[str]:
 	"""Start a Base image of the newest Pilot release on the head commit of each Frappe branch.
 	A new Pilot release and a new Frappe commit both lead here, and the image is built once.
 	`force` runs it while release tracking is off, and asks GitHub again for the release files."""
-	if not (force or is_tracking_releases()):
+	if not (force or frappe.db.get_single_value("Cargo Settings", "track_pilot_releases")):
 		return []
 
 	pilot_version = get_latest_pilot_release()
@@ -406,7 +388,11 @@ def start_base_images(force: bool = False) -> list[str]:
 			"frappe_commit": get_frappe_head_commit(frappe_branch),
 			"image_type": "Base",
 		}
-		if not has_prebuilt_assets(image, use_cache=not force):
+		assets = [
+			PILOT_TARBALL_URL.format(version=pilot_version),
+			get_assets_url(FRAPPE_REPO, "frappe", frappe_branch, image["frappe_commit"]),
+		]
+		if not all(is_published(url, use_cache=not force) for url in assets):
 			continue
 		if name := start_image(image):
 			started.append(name)
@@ -414,228 +400,111 @@ def start_base_images(force: bool = False) -> list[str]:
 	return started
 
 
-def has_prebuilt_assets(
-	image: dict[str, str], install_order: Iterable[AppRelease] = (), use_cache: bool = True
-) -> bool:
-	"""Check weather all the pre-built assets are ready for everything that's about to be built."""
-	if image["image_type"] == "Base":
-		urls = [
-			PILOT_TARBALL_URL.format(version=image["pilot_version"]),
-			get_assets_url(FRAPPE_REPO, "frappe", image["frappe_branch"], image["frappe_commit"]),
-		]
-	else:
-		urls = [get_assets_url(app.repo, app.name, app.branch, app.commit) for app in install_order]
-
-	return all(is_published(url, use_cache) for url in urls)
-
-
-def start_site_images() -> list[str]:
-	"""Start a Site image on the newest Completed Base image of each Frappe branch, when it has
-	none. Returns the images started."""
-	if not is_tracking_releases():
-		return []
-
+def start_site_image() -> list[str]:
+	"""Start a Site image on the newest completed Base image of each Frappe branch, when it has none."""
 	started = []
 	for frappe_branch in get_frappe_branches():
 		base_image = get_newest_completed_image("Base", frappe_branch)
 		if not base_image:
 			continue
 
-		image = {
+		site_image = {
 			"pilot_version": base_image.pilot_version,
 			"frappe_branch": frappe_branch,
 			"frappe_commit": base_image.frappe_commit,
 			"image_type": "Site",
 		}
-		if name := start_image(image):
+		existing_site_image = frappe.db.exists(
+			"Pilot Image",
+			{**site_image, "status": ("in", ["Completed", "Snapshotting", "Provisioning", "Building"])},
+		)
+		if existing_site_image:
+			continue
+
+		if name := start_image(site_image):
 			started.append(name)
 
 	return started
 
 
-def start_apps_images() -> list[str]:
-	"""Start an Apps image of each signup app's newest compatible release on the newest Completed
-	Site image of each Frappe branch, when that Site image has none. So a new Site image or a new
-	release rebuilds the app. Returns the images started."""
-	if not is_tracking_releases():
-		return []
-
+def start_app_images() -> list[str]:
+	"""Start an Apps image of each signup app on the newest completed Site image of its Frappe branch."""
 	started = []
-	for frappe_branch in get_frappe_branches():
-		if site_image := get_newest_completed_image("Site", frappe_branch):
-			started += start_apps_images_on(site_image)
+	cargo_settings: CargoSettings = frappe.get_doc("Cargo Settings")
+	for app in cargo_settings.signup_apps:
+		site_image = get_newest_completed_image("Site", app.frappe_branch)
+		if not site_image:
+			continue
 
-	return started
-
-
-def start_apps_images_on(site_image: dict | PilotImage) -> list[str]:
-	"""Start an Apps image of each signup app's newest compatible release on `site_image`. A requirement
-	or compliance app that cannot be installed fails the image at `pin_releases`, so it is not skipped quietly."""
-	started = []
-	for signup_app in get_signup_apps():
-		release = get_latest_compatible_release(signup_app, site_image.frappe_version)
+		release = get_latest_compatible_release(app.app, site_image.frappe_version)
 		if not release:
 			continue
 
-		image = {
+		app_image = {
 			"pilot_version": site_image.pilot_version,
-			"frappe_branch": site_image.frappe_branch,
+			"frappe_branch": app.frappe_branch,
 			"frappe_commit": site_image.frappe_commit,
 			"image_type": "Apps",
-			"signup_app": signup_app,
+			"signup_app": app.app,
 			"app_commit": release.commit,
 		}
-
-		if name := start_image(image):
+		if name := start_image(app_image):
 			started.append(name)
 
 	return started
 
 
-def get_images_to_retry(frappe_branch: str) -> list[str]:
-	"""The Base and Site images of the newest build on `frappe_branch`, and the newest Apps
-	image of each signup app on it."""
-	images = []
-	builds = get_builds(frappe_branch)
-	if builds:
-		images += frappe.get_all(
-			"Pilot Image",
-			filters={
-				"frappe_branch": frappe_branch,
-				"pilot_version": builds[0].pilot_version,
-				"frappe_commit": builds[0].frappe_commit,
-				"image_type": ("in", ("Base", "Site")),
-			},
-			pluck="name",
-		)
-
-	for signup_app in get_signup_apps():
-		newest = frappe.db.get_value(
-			"Pilot Image",
-			{"frappe_branch": frappe_branch, "image_type": "Apps", "signup_app": signup_app},
-			order_by="creation desc",
-		)
-		if newest:
-			images.append(newest)
-
-	return images
-
-
-def retry_failed_images() -> list[str]:
-	"""Restart the newest failed images on each Frappe branch, up to Cargo Settings'
-	`max_auto_retry_count` times each. Returns the restarted images."""
-	max_retries = frappe.db.get_single_value("Cargo Settings", "max_auto_retry_count")
-	restarted = []
-	for frappe_branch in get_frappe_branches():
-		images = get_images_to_retry(frappe_branch)
-		if not images:
-			continue
-
-		failed_images = frappe.get_all(
-			"Pilot Image",
-			filters={
-				"name": ("in", images),
-				"status": "Failed",
-				"manually_failed": False,
-				"auto_retry_count": ("<", max_retries),
-			},
-			pluck="name",
-		)
-		for name in failed_images:
-			try:
-				frappe.get_doc("Pilot Image", name).restart_build(automatic=True)
-				# One image's restart must not roll back another's, whose Atlas images are already gone.
-				frappe.db.commit()  # nosemgrep
-			except Exception:
-				frappe.db.rollback()
-				frappe.log_error(title=f"Could not restart Pilot Image {name}")
-				continue
-
-			restarted.append(name)
-
-	return restarted
-
-
-def retire_older_images() -> list[str]:
-	"""Retire images that newer ones replace on their Frappe branch. Returns the retired images."""
+def retire_images() -> list[str]:
+	"""Retire each kind of image its successor has replaced: Base and Site on each Frappe branch,
+	and Apps for each signup app of the branch."""
+	retirement_age = frappe.db.get_single_value("Cargo Settings", "image_retirement_age") or 0
+	cutoff = add_to_date(now_datetime(), seconds=-retirement_age)
 	retired = []
 	for frappe_branch in get_frappe_branches():
-		for name in get_older_builds_images(frappe_branch) + get_older_apps_images(frappe_branch):
-			try:
-				frappe.get_doc("Pilot Image", name).retire()
-				frappe.db.commit()  # nosemgrep
-			except Exception:
-				frappe.db.rollback()
-				frappe.log_error(title=f"Could not retire Pilot Image {name}")
-				continue
-
-			retired.append(name)
+		signup_apps = frappe.get_all("Signup App", {"frappe_branch": frappe_branch}, pluck="app")
+		kinds = [{"image_type": "Base"}, {"image_type": "Site"}]
+		kinds += [{"image_type": "Apps", "signup_app": app} for app in signup_apps]
+		for kind in kinds:
+			retired += retire_replaced_images({"frappe_branch": frappe_branch, **kind}, cutoff)
 
 	return retired
 
 
-def get_older_builds_images(frappe_branch: str) -> list[str]:
-	"""The finished Base and Site images of builds older than the three newest completed ones."""
-	kept = get_builds(frappe_branch, completed_only=True)[:3]
-	if len(kept) < 3:
+def retire_replaced_images(filters: dict, cutoff: datetime) -> list[str]:
+	"""Retire the finished images matching `filters` older than the newest completed one available
+	since `cutoff`, so a warm image is always left. An image a build is still booting on waits for it."""
+	successor_created = frappe.db.get_value(
+		"Pilot Image",
+		{**filters, "status": "Completed", "built_at": ("<=", cutoff)},
+		"creation",
+		order_by="creation desc",
+	)
+	if not successor_created:
 		return []
 
-	# A build first seen after these has not completed and is still being retried, so only
-	# builds first seen before the oldest kept one go, with every image they have.
-	oldest_kept = min(build.first_created for build in kept)
-	older_images = []
-	for build in get_builds(frappe_branch):
-		if build.first_created >= oldest_kept:
+	older_images = frappe.get_all(
+		"Pilot Image",
+		# This successor creation already accounts for the retirement age.
+		{**filters, "status": ("in", ("Completed", "Failed")), "creation": ("<", successor_created)},
+		pluck="name",
+	)
+	retired = []
+	for name in older_images:
+		image: PilotImage = frappe.get_doc("Pilot Image", name)
+		if image.has_build_booting_on_it:
 			continue
 
-		build_filters = {
-			"frappe_branch": frappe_branch,
-			"pilot_version": build.pilot_version,
-			"frappe_commit": build.frappe_commit,
-		}
-		image_types = ["Base", "Site"]
-		if frappe.db.exists(
-			"Pilot Image",
-			{**build_filters, "image_type": "Apps", "status": ("not in", ("Completed", "Retired"))},
-		):
-			image_types = ["Base"]
-
-		older_images += frappe.get_all(
-			"Pilot Image",
-			filters={
-				**build_filters,
-				"image_type": ("in", image_types),
-				"status": ("in", ("Completed", "Failed")),
-			},
-			pluck="name",
-		)
-
-	return older_images
-
-
-def get_older_apps_images(frappe_branch: str) -> list[str]:
-	"""The finished Apps images of each signup app older than its newest completed one.
-	Every Apps image is a full disk, so retiring the Site image it booted on leaves it working."""
-	older_images = []
-	for signup_app in get_signup_apps():
-		filters = {"frappe_branch": frappe_branch, "image_type": "Apps", "signup_app": signup_app}
-		kept = frappe.get_all(
-			"Pilot Image",
-			filters={**filters, "status": "Completed"},
-			pluck="creation",
-			order_by="creation desc",
-			limit=1,
-		)
-		if not kept:
+		try:
+			image.retire()
+			frappe.db.commit()  # nosemgrep
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"Could not retire Pilot Image {name}")
 			continue
 
-		older_images += frappe.get_all(
-			"Pilot Image",
-			filters={**filters, "status": ("in", ("Completed", "Failed")), "creation": ("<", kept[0])},
-			pluck="name",
-		)
+		retired.append(name)
 
-	return older_images
+	return retired
 
 
 def on_doctype_update():
