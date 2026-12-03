@@ -160,6 +160,9 @@ class ObjectStorageCluster(PipelineBuilder):
 				_("Metrics Scrape Interval must be at least {0} seconds.").format(MIN_SCRAPE_SECONDS)
 			)
 
+		if self.request_per_second < 0:
+			frappe.throw(_(f"Invalid request per second {self.request_per_second}"))
+
 	def on_update(self) -> None:
 		"""A new scrape interval only reaches the nodes when Vector is installed again."""
 		if self.is_live and self.has_value_changed("metrics_scrape_seconds"):
