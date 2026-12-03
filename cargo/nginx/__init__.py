@@ -103,6 +103,13 @@ class Nginx:
 		except AtlasError as exception:
 			frappe.throw(_("Atlas would not update the DNS records: {0}").format(str(exception)))
 
+	def update_config(self, on_output: Callable[[str], None] | None = None) -> None:
+		"""Re-render and reload every machine's config; nginx, the certificate and DNS stay as they are.
+		Every config renders before any is put, so a render failure changes no machine."""
+		configs = [(machine, self.render(machine)) for machine in self.machines]
+		for machine, config in configs:
+			self.put_config(machine, config, on_output=on_output)
+
 	def put_config(
 		self, machine: Machine, config: str, on_output: Callable[[str], None] | None = None
 	) -> None:

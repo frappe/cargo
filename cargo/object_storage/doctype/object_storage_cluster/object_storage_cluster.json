@@ -34,6 +34,8 @@
   "column_break_ports",
   "admin_port",
   "metrics_scrape_seconds",
+  "section_break_limits",
+  "max_requests_per_key",
   "section_break_secrets",
   "rpc_secret",
   "admin_token",
@@ -229,6 +231,21 @@
   },
   {
    "collapsible": 1,
+   "fieldname": "section_break_limits",
+   "fieldtype": "Section Break",
+   "label": "Limits"
+  },
+  {
+   "default": "32",
+   "description": "Requests one access key may have in flight at once on each gateway. nginx answers 503 past it, which S3 clients back off and retry. Saving a new value reloads nginx on the gateways of a live cluster.",
+   "fieldname": "max_requests_per_key",
+   "fieldtype": "Int",
+   "label": "Max Requests per Key",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "collapsible": 1,
    "depends_on": "eval:doc.status == 'Credentials Minted'",
    "description": "Issued by Central. Identical on every node \u2014 that is what makes them one cluster.",
    "fieldname": "section_break_secrets",
@@ -315,7 +332,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-11-13 17:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "Object Storage Cluster",

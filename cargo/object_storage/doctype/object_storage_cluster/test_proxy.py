@@ -14,6 +14,7 @@ PUBLIC_IPV4 = "203.0.113.10"
 SECOND_GATEWAY_ADDRESS = "fdaa:1::11"
 SECOND_PUBLIC_IPV4 = "203.0.113.11"
 PROXY_MODULE = "cargo.object_storage.doctype.object_storage_cluster.proxy"
+CLUSTER_MODULE = "cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster"
 
 
 class IntegrationTestProxy(IntegrationTestCase):
@@ -59,6 +60,37 @@ class IntegrationTestProxy(IntegrationTestCase):
 		self.assertEqual(context["domain"], SETTINGS["wildcard_domain"])
 		self.assertEqual(context["s3_upstream"], f"[{GATEWAY_ADDRESS}]:{self.cluster.s3_port}")
 		self.assertEqual(context["admin_upstream"], f"[{GATEWAY_ADDRESS}]:{self.cluster.admin_port}")
+
+	def test_each_key_is_capped_at_the_clusters_limit(self):
+		self.cluster.db_set("max_requests_per_key", 8)
+		proxy = self.proxy()
+
+		self.assertIn("limit_conn s3_per_key_connections 8;", proxy.render(proxy.machines[0]))
+
+	def test_the_limit_defaults_to_32(self):
+		self.assertEqual(self.cluster.max_requests_per_key, 32)
+
+	def test_refuses_a_limit_below_one(self):
+		self.cluster.max_requests_per_key = 0
+
+		self.assertRaises(frappe.ValidationError, self.cluster.save)
+
+	def test_a_new_limit_reloads_nginx_on_a_live_cluster(self):
+		self.cluster.db_set("activated_on", frappe.utils.now_datetime())
+		self.cluster.max_requests_per_key = 64
+		with patch(f"{CLUSTER_MODULE}.frappe.enqueue_doc") as enqueue:
+			self.cluster.save()
+
+		self.assertEqual(
+			enqueue.call_args.args, (self.cluster.doctype, self.cluster.name, "update_proxy_config")
+		)
+
+	def test_a_new_limit_on_a_cluster_that_has_not_served_waits_for_setup(self):
+		self.cluster.max_requests_per_key = 64
+		with patch(f"{CLUSTER_MODULE}.frappe.enqueue_doc") as enqueue:
+			self.cluster.save()
+
+		enqueue.assert_not_called()
 
 	def test_a_proxy_cannot_be_set_up_without_a_domain(self):
 		frappe.db.set_single_value("Cargo Settings", "wildcard_domain", "")
