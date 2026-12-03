@@ -14,11 +14,9 @@ from cargo.nginx import answers_at
 from cargo.object_storage.client import Client, Error
 
 if typing.TYPE_CHECKING:
+	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 	from cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster import (
 		ObjectStorageCluster,
-	)
-	from cargo.object_storage.doctype.object_storage_health_settings.object_storage_health_settings import (
-		ObjectStorageHealthSettings,
 	)
 
 UNKNOWN, HEALTHY, DEGRADED, CRITICAL = "Unknown", "Healthy", "Degraded", "Critical"
@@ -59,7 +57,7 @@ class LiveHealth(Client):
 
 	def __init__(self, cluster: ObjectStorageCluster) -> None:
 		super().__init__(cluster)
-		self.settings: ObjectStorageHealthSettings = frappe.get_cached_doc("Object Storage Health Settings")
+		self.settings: CargoSettings = frappe.get_cached_doc("Cargo Settings")
 		# Health runs every minute, so a hung gateway must not still be waiting on the next tick.
 		self.timeout = self.settings.admin_timeout_seconds
 
@@ -211,7 +209,7 @@ def prune_history() -> None:
 	if not path.exists():
 		return
 
-	hours = frappe.get_cached_doc("Object Storage Health Settings").history_hours
+	hours = frappe.get_cached_doc("Cargo Settings").history_hours
 	cutoff = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-hours).isoformat()
 
 	try:
@@ -232,29 +230,3 @@ def is_expired(line: str, cutoff: str) -> bool:
 		return json.loads(line)["timestamp"] < cutoff
 	except (json.JSONDecodeError, KeyError):
 		return True
-
-
-def increase_disk_size_if_required():
-	from cargo.object_storage.automation.disk_full import GrowStorageNodeDisks
-	from cargo.object_storage.doctype.object_storage_cluster.utils import get_running_pipeline
-
-	cluster_name = frappe.db.get_value("Object Storage Cluster", {"status": "Active"})
-	if not cluster_name:
-		return
-
-	cluster: ObjectStorageCluster = frappe.get_doc("Object Storage Cluster", cluster_name)
-	if get_running_pipeline(cluster):
-		return
-
-	if any(node.status == "Pending" for node in cluster.storage_nodes):
-		return
-
-	cluster_settings: ObjectStorageHealthSettings = frappe.get_cached_doc("Object Storage Health Settings")
-	grow_storage_node_disks = GrowStorageNodeDisks(cluster)
-	fullest_node_samples = grow_storage_node_disks.get_samples()
-	if not fullest_node_samples:
-		return
-
-	free_ratio = 1 - fullest_node_samples[-1].used_bytes / fullest_node_samples[-1].total_bytes
-	if free_ratio < cluster_settings.disk_degraded_percent / 100:
-		grow_storage_node_disks.grow()
