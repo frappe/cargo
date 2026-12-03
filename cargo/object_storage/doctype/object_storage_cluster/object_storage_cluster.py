@@ -160,7 +160,7 @@ class ObjectStorageCluster(PipelineBuilder):
 				_("Metrics Scrape Interval must be at least {0} seconds.").format(MIN_SCRAPE_SECONDS)
 			)
 
-		if self.request_per_second < 0:
+		if self.request_per_second and self.request_per_second < 0:
 			frappe.throw(_(f"Invalid request per second {self.request_per_second}"))
 
 	def on_update(self) -> None:
