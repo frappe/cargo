@@ -284,14 +284,9 @@ scheduler_events = {
 			"cargo.object_storage.health.refresh_health",
 			"cargo.telemetry.error_logs.publish_error_logs",
 			"cargo.telemetry.inventory.ship_machines",
-<<<<<<< HEAD
 		],
 		"*/2 * * * *": [
-			"cargo.object_storage.health.live.increase_disk_size_if_required",
-=======
-			"cargo.object_storage.usage.sample_usage",
 			"cargo.object_storage.automation.disk_full.increase_disk_size_if_required",
->>>>>>> 6c97737 (refactor: Merge health settings into cargo settings)
 		],
 		"0 */12 * * *": [
 			"cargo.image_builder.doctype.pilot_image.pilot_image.start_base_images",
