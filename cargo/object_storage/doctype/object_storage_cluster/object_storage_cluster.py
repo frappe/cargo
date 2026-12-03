@@ -83,6 +83,7 @@ class ObjectStorageCluster(PipelineBuilder):
 		metrics_scrape_seconds: DF.Int
 		metrics_token: DF.Password | None
 		replication_factor: DF.Int
+		request_per_second: DF.Int
 		rpc_port: DF.Int
 		rpc_secret: DF.Password | None
 		s3_port: DF.Int
@@ -159,6 +160,11 @@ class ObjectStorageCluster(PipelineBuilder):
 		"""A new scrape interval only reaches the nodes when Vector is installed again."""
 		if self.is_live and self.has_value_changed("metrics_scrape_seconds"):
 			queue_cluster_metrics_exporters(self.name)
+
+		if self.is_live and self.has_value_changed("request_per_second"):
+			for machine in self.proxy.machines:
+				config = self.proxy.render(machine)
+				self.proxy.put_config(machine, config)
 
 	def before_insert(self) -> None:
 		if all(self.get(name) for name in CLUSTER_SECRETS):
