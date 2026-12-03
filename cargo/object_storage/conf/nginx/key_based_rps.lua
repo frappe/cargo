@@ -12,6 +12,8 @@ local KEY_LOOKUP = "/_cargo/garage-key"
 local SECRET_TTL_SECONDS = 60
 local MISSING_KEY_TTL_SECONDS = 10
 local LOOKUPS_PER_SECOND = 5
+local CLOCK_SKEW_SECONDS = 900
+local MAX_PRESIGNED_EXPIRY_SECONDS = 604800
 local ALGORITHM = "AWS4-HMAC-SHA256"
 local ACCESS_KEY_PATTERN = [[^GK[0-9a-f]{24}$]]
 local SLOW_DOWN = '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -66,10 +68,42 @@ local function get_signed_request()
 			signed_headers = as_string(args["X-Amz-SignedHeaders"]),
 			signature = as_string(args["X-Amz-Signature"]),
 			date = as_string(args["X-Amz-Date"]),
+			expires = as_string(args["X-Amz-Expires"]),
 			payload_hash = "UNSIGNED-PAYLOAD",
 			is_presigned = true,
 		}
 	end
+end
+
+-- Both sides are UTC fields read as local time, so the offset cancels out.
+local function get_age_seconds(amz_date)
+	local year, month, day, hour, minute, second = amz_date:match("^(%d%d%d%d)(%d%d)(%d%d)T(%d%d)(%d%d)(%d%d)Z$")
+	if not year then
+		return nil
+	end
+	local signed_at = os.time({
+		year = tonumber(year),
+		month = tonumber(month),
+		day = tonumber(day),
+		hour = tonumber(hour),
+		min = tonumber(minute),
+		sec = tonumber(second),
+		isdst = false,
+	})
+	return os.time(os.date("!*t", ngx.time())) - signed_at
+end
+
+-- AWS's own window: a signed header is good for 15 minutes either way, a presigned URL until it expires.
+local function is_current(request)
+	local age = get_age_seconds(request.date)
+	if not age or age < -CLOCK_SKEW_SECONDS then
+		return false
+	end
+	if not request.is_presigned then
+		return age <= CLOCK_SKEW_SECONDS
+	end
+	local expires = tonumber(request.expires)
+	return expires ~= nil and expires <= MAX_PRESIGNED_EXPIRY_SECONDS and age <= expires
 end
 
 local function get_canonical_query(is_presigned)
@@ -188,6 +222,9 @@ local function get_verified_access_key()
 			return nil
 		end
 	end
+	if not is_current(request) then
+		return nil
+	end
 
 	local access_key, scope = request.credential:match("^([^/]+)/(.+)$")
 	if not (access_key and ngx.re.find(access_key, ACCESS_KEY_PATTERN, "jo")) then
@@ -223,8 +260,8 @@ local function throttle(allowance, rate)
 	ngx.log(ngx.ERR, "rate limiter failed for ", allowance, ": ", err)
 end
 
--- Charges the access key only once its SigV4 signature checks out, so a leaked access key alone
--- cannot spend a genuine client's allowance; anything else is charged to the client address.
+-- Charges the access key only once its SigV4 signature checks out and is still current, so a
+-- leaked access key or a replayed old request cannot spend a genuine client's allowance; anything else is charged to the client address.
 -- Garage still judges every signature. A rate of 0 lifts the cap.
 function _M.enforce(rate)
 	if not rate or rate <= 0 then
