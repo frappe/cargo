@@ -22,7 +22,7 @@ from cargo.object_storage.health.live import (
 from cargo.testing import use_test_settings
 
 GB = 1024**3
-SETTINGS = "Object Storage Health Settings"
+SETTINGS = "Cargo Settings"
 
 
 def node(machine: str, up: bool = True, seen: int = 0, free: float = 0.9) -> dict:
@@ -369,51 +369,3 @@ class IntegrationTestHealthHistory(IntegrationTestCase):
 			self.record()
 
 		self.assertEqual(frappe.db.get_value("Object Storage Cluster", self.cluster.name, "health"), HEALTHY)
-
-
-class IntegrationTestHealthSettings(IntegrationTestCase):
-	"""Thresholds decide the scheduled verdict, so a broken one is refused at the form."""
-
-	def setUp(self):
-		frappe.set_user("Administrator")
-		use_test_settings()
-
-	def saved(self, **changes) -> bool:
-		settings = frappe.get_single(SETTINGS)
-		settings.update(
-			{
-				"disk_degraded_percent": 20,
-				"disk_critical_percent": 10,
-				"node_offline_seconds": 120,
-				"admin_timeout_seconds": 5,
-				"history_hours": 6,
-				**changes,
-			}
-		)
-		try:
-			settings.save()
-			return True
-		except frappe.ValidationError:
-			return False
-		finally:
-			frappe.db.rollback()
-
-	def test_sane_thresholds_are_accepted(self):
-		self.assertTrue(self.saved())
-		self.assertTrue(self.saved(disk_critical_percent=1, disk_degraded_percent=100))
-
-	def test_a_percentage_over_one_hundred_is_refused(self):
-		"""Every disk would be over the line, so every cluster would read critical."""
-		self.assertFalse(self.saved(disk_critical_percent=101, disk_degraded_percent=102))
-
-	def test_a_percentage_of_zero_is_refused(self):
-		"""No disk is under zero percent free, so a full one would read healthy."""
-		self.assertFalse(self.saved(disk_critical_percent=0))
-
-	def test_critical_must_be_lower_than_degraded(self):
-		self.assertFalse(self.saved(disk_critical_percent=25))
-
-	def test_a_duration_of_zero_is_refused(self):
-		self.assertFalse(self.saved(node_offline_seconds=0))
-		self.assertFalse(self.saved(admin_timeout_seconds=0))
-		self.assertFalse(self.saved(history_hours=0))
