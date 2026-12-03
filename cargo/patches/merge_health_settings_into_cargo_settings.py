@@ -12,6 +12,9 @@ FIELDS = {
 
 def execute():
 	"""Carry the health thresholds over to Cargo Settings, then drop the old Single."""
+	if not frappe.db.exists("DocType", OLD_SETTINGS):
+		return
+
 	saved = dict(
 		frappe.db.sql(
 			"select field, value from tabSingles where doctype = %s and field in %s",
