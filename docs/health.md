@@ -93,7 +93,7 @@ hourly job is what deletes. If the scheduler stops, the log grows and nothing el
 
 ## Settings
 
-**Object Storage Health Settings**, one Single for the whole region.
+The **Object Storage Health** tab of **Cargo Settings**, one for the whole region.
 
 | Field | Default | What it does |
 |---|---|---|

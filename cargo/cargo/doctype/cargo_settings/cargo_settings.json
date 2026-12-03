@@ -5,22 +5,26 @@
  "engine": "InnoDB",
  "field_order": [
   "connections_tab",
-  "section_break_central",
+  "region_section",
   "region",
   "region_id",
-  "central_url",
-  "central_webhook_url",
   "cargo_url",
-  "central_webhook_secret",
-  "central_webhook_enabled",
+  "column_break_region",
+  "wildcard_domain",
   "jwks_url",
   "signing_key_id",
   "signing_private_key",
-  "column_break_atlas",
+  "section_break_central",
+  "central_url",
+  "central_webhook_url",
+  "column_break_central",
+  "central_webhook_secret",
+  "central_webhook_enabled",
+  "atlas_section",
   "atlas_url",
   "atlas_token",
+  "column_break_atlas",
   "atlas_tenant_id",
-  "wildcard_domain",
   "usage_report_section",
   "central_report_secret",
   "pause_usage_report",
@@ -53,6 +57,16 @@
   "one_click_repository_branch",
   "column_break_one_click",
   "last_repository_refresh",
+  "object_storage_health_tab",
+  "health_thresholds_section",
+  "disk_degraded_percent",
+  "disk_critical_percent",
+  "column_break_health_nodes",
+  "node_offline_seconds",
+  "health_reads_section",
+  "admin_timeout_seconds",
+  "column_break_health_history",
+  "history_hours",
   "placement_tab",
   "storage_node_placement_section",
   "storage_node_spread",
@@ -68,7 +82,7 @@
   {
    "fieldname": "section_break_central",
    "fieldtype": "Section Break",
-   "label": "Config"
+   "label": "Central"
   },
   {
    "fieldname": "central_url",
@@ -79,7 +93,7 @@
    "reqd": 1
   },
   {
-   "description": "Where this region's deliveries are sent. Central sets it when it enrols this Cargo; until then nothing reports.",
+   "description": "Set by Central on enrolment. Region events are sent here.",
    "fieldname": "central_webhook_url",
    "fieldtype": "Data",
    "label": "Central Webhook URL",
@@ -98,7 +112,7 @@
    "reqd": 1
   },
   {
-   "description": "Atlas tenant that owns the virtual machines. Regional Cargo uses tenant 0.",
+   "description": "Atlas tenant that owns the machines. Regional Cargo uses 0.",
    "fieldname": "atlas_tenant_id",
    "fieldtype": "Int",
    "label": "Atlas Tenant ID",
@@ -113,7 +127,7 @@
    "reqd": 1
   },
   {
-   "description": "Webhook secret that central will authenticate cargo with \u2014\u00a0for events sent from a document.",
+   "description": "Authenticates events Cargo sends to Central.",
    "fieldname": "central_webhook_secret",
    "fieldtype": "Password",
    "in_list_view": 1,
@@ -122,7 +136,7 @@
   },
   {
    "default": "1",
-   "description": "Whether this region reports to Central at all. Central turns it off without withdrawing the receiver.",
+   "description": "Set by Central. Off stops all reports to Central.",
    "fieldname": "central_webhook_enabled",
    "fieldtype": "Check",
    "label": "Central Webhook Enabled",
@@ -136,7 +150,7 @@
    "reqd": 1
   },
   {
-   "description": "Which region this Cargo provisions for.",
+   "description": "Atlas region this Cargo provisions for.",
    "fieldname": "region_id",
    "fieldtype": "Int",
    "in_list_view": 1,
@@ -144,14 +158,14 @@
    "reqd": 1
   },
   {
-   "description": "Region label",
+   "description": "Name of this region.",
    "fieldname": "region",
    "fieldtype": "Data",
    "label": "Region",
    "reqd": 1
   },
   {
-   "description": "Merged JSON Web Key Set URL for token verification.",
+   "description": "JSON Web Key Set used to verify tokens.",
    "fieldname": "jwks_url",
    "fieldtype": "Data",
    "label": "JWKS URL",
@@ -171,7 +185,7 @@
    "label": "Signing Private Key"
   },
   {
-   "description": "Regional wildcard domain used for public service routes.",
+   "description": "Wildcard domain for public service routes.",
    "fieldname": "wildcard_domain",
    "fieldtype": "Data",
    "label": "Wildcard Domain",
@@ -183,7 +197,7 @@
    "label": "Let's Encrypt"
   },
   {
-   "description": "The ACME account email. Service Certificates are issued under it.",
+   "description": "ACME account email for Service Certificates.",
    "fieldname": "letsencrypt_email",
    "fieldtype": "Data",
    "label": "Let's Encrypt Email",
@@ -191,7 +205,7 @@
   },
   {
    "default": "0",
-   "description": "Issue from Let's Encrypt's staging server. Its certificates are not trusted by browsers.",
+   "description": "Use the staging server. Its certificates are not trusted by browsers.",
    "fieldname": "is_letsencrypt_staging",
    "fieldtype": "Check",
    "label": "Use Let's Encrypt Staging"
@@ -385,13 +399,13 @@
    "options": "Compliance App"
   },
   {
-   "description": "Cargo samples each bucket's stored bytes and sends Central each UTC day's peak once an hour.",
+   "description": "Each bucket's daily peak usage, sent to Central hourly.",
    "fieldname": "usage_report_section",
    "fieldtype": "Section Break",
    "label": "Usage Report"
   },
   {
-   "description": "Signs the usage report. Central sets it when it enrols this Cargo; until then nothing is sent.",
+   "description": "Set by Central on enrolment. Signs the usage report.",
    "fieldname": "central_report_secret",
    "fieldtype": "Password",
    "label": "Central Report Secret",
@@ -399,7 +413,7 @@
   },
   {
    "default": "0",
-   "description": "Stop sending usage to Central. Sampling goes on, and the days wait in the outbox for 30 days.",
+   "description": "Stop sending usage. Sampling continues and unsent days are kept for 30 days.",
    "fieldname": "pause_usage_report",
    "fieldtype": "Check",
    "label": "Pause Usage Report"
@@ -410,7 +424,7 @@
   },
   {
    "default": "15",
-   "description": "How often each bucket's stored bytes are read from Garage. Empty is 15. A bucket filled and emptied between two reads is not seen.",
+   "description": "How often bucket usage is read from Garage. Defaults to 15.",
    "fieldname": "usage_sample_minutes",
    "fieldtype": "Int",
    "label": "Usage Sample Minutes",
@@ -448,13 +462,99 @@
    "label": "Image Retirement Age (seconds)",
    "non_negative": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "object_storage_health_tab",
+   "fieldtype": "Tab Break",
+   "label": "Object Storage Health"
+  },
+  {
+   "fieldname": "health_thresholds_section",
+   "fieldtype": "Section Break",
+   "label": "Thresholds"
+  },
+  {
+   "default": "20",
+   "description": "Free disk space below this is Degraded.",
+   "fieldname": "disk_degraded_percent",
+   "fieldtype": "Int",
+   "label": "Disk Degraded Percent",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "10",
+   "description": "Free disk space below this is Critical.",
+   "fieldname": "disk_critical_percent",
+   "fieldtype": "Int",
+   "label": "Disk Critical Percent",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_health_nodes",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "120",
+   "description": "How long a node may be unreachable before it counts as offline.",
+   "fieldname": "node_offline_seconds",
+   "fieldtype": "Int",
+   "label": "Node Offline Seconds",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "health_reads_section",
+   "fieldtype": "Section Break",
+   "label": "Reads"
+  },
+  {
+   "default": "5",
+   "description": "Timeout for gateway calls. Keep it under a minute, the health check interval.",
+   "fieldname": "admin_timeout_seconds",
+   "fieldtype": "Int",
+   "label": "Admin Timeout Seconds",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_health_history",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "6",
+   "description": "How long readings stay in the local health log.",
+   "fieldname": "history_hours",
+   "fieldtype": "Int",
+   "label": "History Hours",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "region_section",
+   "fieldtype": "Section Break",
+   "label": "Region"
+  },
+  {
+   "fieldname": "column_break_region",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_central",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "atlas_section",
+   "fieldtype": "Section Break",
+   "label": "Atlas"
   }
  ],
  "grid_page_length": 50,
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",
