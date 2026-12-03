@@ -25,16 +25,6 @@
   "atlas_token",
   "column_break_atlas",
   "atlas_tenant_id",
-<<<<<<< HEAD
-  "wildcard_domain",
-=======
-  "usage_report_section",
-  "central_report_secret",
-  "pause_usage_report",
-  "column_break_usage",
-  "usage_sample_minutes",
-  "last_usage_sample_at",
->>>>>>> 6c97737 (refactor: Merge health settings into cargo settings)
   "letsencrypt_section",
   "letsencrypt_email",
   "is_letsencrypt_staging",
@@ -131,11 +121,7 @@
    "reqd": 1
   },
   {
-<<<<<<< HEAD
-   "description": "Webhook secret that central will authenticate cargo with — for events sent from a document.",
-=======
    "description": "Authenticates events Cargo sends to Central.",
->>>>>>> 6c97737 (refactor: Merge health settings into cargo settings)
    "fieldname": "central_webhook_secret",
    "fieldtype": "Password",
    "in_list_view": 1,
@@ -407,47 +393,6 @@
    "options": "Compliance App"
   },
   {
-<<<<<<< HEAD
-=======
-   "description": "Each bucket's daily peak usage, sent to Central hourly.",
-   "fieldname": "usage_report_section",
-   "fieldtype": "Section Break",
-   "label": "Usage Report"
-  },
-  {
-   "description": "Set by Central on enrolment. Signs the usage report.",
-   "fieldname": "central_report_secret",
-   "fieldtype": "Password",
-   "label": "Central Report Secret",
-   "read_only": 1
-  },
-  {
-   "default": "0",
-   "description": "Stop sending usage. Sampling continues and unsent days are kept for 30 days.",
-   "fieldname": "pause_usage_report",
-   "fieldtype": "Check",
-   "label": "Pause Usage Report"
-  },
-  {
-   "fieldname": "column_break_usage",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "15",
-   "description": "How often bucket usage is read from Garage. Defaults to 15.",
-   "fieldname": "usage_sample_minutes",
-   "fieldtype": "Int",
-   "label": "Usage Sample Minutes",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "last_usage_sample_at",
-   "fieldtype": "Datetime",
-   "label": "Last Usage Sample At",
-   "read_only": 1
-  },
-  {
->>>>>>> 6c97737 (refactor: Merge health settings into cargo settings)
    "fieldname": "column_break_releases",
    "fieldtype": "Column Break"
   },
