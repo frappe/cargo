@@ -10,16 +10,16 @@ import frappe
 from frappe import _
 
 from cargo.client_models import STORAGE
-from cargo.object_storage.doctype.object_storage_cluster.utils import ensure_no_running_pipeline
+from cargo.object_storage.doctype.object_storage_cluster.utils import (
+	ensure_no_running_pipeline,
+	get_running_pipeline,
+)
 from cargo.object_storage.health.live import history_file
 
 if typing.TYPE_CHECKING:
 	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 	from cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster import (
 		ObjectStorageCluster,
-	)
-	from cargo.object_storage.doctype.object_storage_health_settings.object_storage_health_settings import (
-		ObjectStorageHealthSettings,
 	)
 
 
@@ -144,8 +144,7 @@ class GrowStorageNodeDisks:
 				current_gb * self.settings.first_storage_disk_growth_percent / 100
 			)
 
-		health_settings: ObjectStorageHealthSettings = frappe.get_cached_doc("Object Storage Health Settings")
-		keep_free = health_settings.disk_degraded_percent / 100
+		keep_free = self.settings.disk_degraded_percent / 100
 		# Already gets the fullest node, so the prediction is for that one.
 		samples = [
 			(sample.timestamp.timestamp(), sample.used_bytes, sample.total_bytes)
@@ -185,6 +184,29 @@ class GrowStorageNodeDisks:
 					return Extention(timestamp=version["creation"], old=old, new=new)
 
 		return None
+
+
+def increase_disk_size_if_required() -> None:
+	"""Grow the active cluster's storage disks once the fullest is below the degraded free space."""
+	cluster_name = frappe.db.get_value("Object Storage Cluster", {"status": "Active"})
+	if not cluster_name:
+		return
+
+	cluster: ObjectStorageCluster = frappe.get_doc("Object Storage Cluster", cluster_name)
+	if get_running_pipeline(cluster):
+		return
+
+	if any(node.status == "Pending" for node in cluster.storage_nodes):
+		return
+
+	grower = GrowStorageNodeDisks(cluster)
+	samples = grower.get_samples()
+	if not samples:
+		return
+
+	free_ratio = 1 - samples[-1].used_bytes / samples[-1].total_bytes
+	if free_ratio < grower.settings.disk_degraded_percent / 100:
+		grower.grow()
 
 
 def predict_linear(samples: list[tuple[float, int, int]], seconds_ahead: float) -> float:

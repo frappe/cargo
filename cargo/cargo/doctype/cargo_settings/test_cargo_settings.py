@@ -49,3 +49,28 @@ class IntegrationTestCargoSettings(IntegrationTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			settings.validate()
+
+	def is_valid(self, **changes) -> bool:
+		settings = frappe.get_doc("Cargo Settings")
+		settings.update(changes)
+		try:
+			settings.validate()
+			return True
+		except frappe.ValidationError:
+			return False
+
+	def test_sane_health_thresholds_are_accepted(self) -> None:
+		self.assertTrue(self.is_valid())
+		self.assertTrue(self.is_valid(disk_critical_percent=1, disk_degraded_percent=100))
+
+	def test_a_disk_percent_outside_one_to_one_hundred_is_refused(self) -> None:
+		self.assertFalse(self.is_valid(disk_critical_percent=101, disk_degraded_percent=102))
+		self.assertFalse(self.is_valid(disk_critical_percent=0))
+
+	def test_disk_critical_must_be_lower_than_disk_degraded(self) -> None:
+		self.assertFalse(self.is_valid(disk_critical_percent=25))
+
+	def test_a_health_duration_of_zero_is_refused(self) -> None:
+		self.assertFalse(self.is_valid(node_offline_seconds=0))
+		self.assertFalse(self.is_valid(admin_timeout_seconds=0))
+		self.assertFalse(self.is_valid(history_hours=0))

@@ -23,6 +23,7 @@ class CargoSettings(Document):
 		from cargo.cargo.doctype.signup_app.signup_app import SignupApp
 		from cargo.image_builder.doctype.compliance_app.compliance_app import ComplianceApp
 
+		admin_timeout_seconds: DF.Int
 		atlas_tenant_id: DF.Int
 		atlas_token: DF.Password
 		atlas_url: DF.Data
@@ -36,8 +37,11 @@ class CargoSettings(Document):
 		central_webhook_secret: DF.Password
 		central_webhook_url: DF.Data | None
 		compliance_apps: DF.Table[ComplianceApp]
+		disk_critical_percent: DF.Int
+		disk_degraded_percent: DF.Int
 		first_storage_disk_growth_percent: DF.Percent
 		frappe_branches: DF.Table[FrappeBranch]
+		history_hours: DF.Int
 		image_retirement_age: DF.Int
 		is_letsencrypt_staging: DF.Check
 		jwks_url: DF.Data
@@ -47,6 +51,7 @@ class CargoSettings(Document):
 		letsencrypt_account_key: DF.Password | None
 		letsencrypt_email: DF.Data | None
 		max_storage_node_disk: DF.Int
+		node_offline_seconds: DF.Int
 		one_click_repository_branch: DF.Data | None
 		one_click_repository_url: DF.Data | None
 		pause_usage_report: DF.Check
@@ -69,6 +74,7 @@ class CargoSettings(Document):
 		# Every consumer builds a domain from this, so it is canonicalised once, here.
 		self.wildcard_domain = (self.wildcard_domain or "").strip().strip(".").lower()
 		self.validate_signup_apps()
+		self.validate_health_thresholds()
 
 	def validate_signup_apps(self) -> None:
 		branches = {row.branch for row in self.frappe_branches}
@@ -83,6 +89,18 @@ class CargoSettings(Document):
 			if (row.app, row.frappe_branch) in seen:
 				frappe.throw(_("Signup app {0} is listed twice on {1}.").format(row.app, row.frappe_branch))
 			seen.add((row.app, row.frappe_branch))
+
+	def validate_health_thresholds(self) -> None:
+		for fieldname in ("disk_degraded_percent", "disk_critical_percent"):
+			if not 1 <= self.get(fieldname) <= 100:
+				frappe.throw(_("{0} must be between 1 and 100.").format(_(self.meta.get_label(fieldname))))
+
+		for fieldname in ("node_offline_seconds", "admin_timeout_seconds", "history_hours"):
+			if self.get(fieldname) < 1:
+				frappe.throw(_("{0} must be at least 1.").format(_(self.meta.get_label(fieldname))))
+
+		if self.disk_critical_percent >= self.disk_degraded_percent:
+			frappe.throw(_("Disk Critical Percent must be lower than Disk Degraded Percent."))
 
 	@frappe.whitelist()
 	def build_base_images(self) -> list[str]:

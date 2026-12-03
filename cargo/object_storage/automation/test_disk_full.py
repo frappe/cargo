@@ -14,10 +14,10 @@ from cargo.object_storage.automation.disk_full import (
 	DiskAtMaxCapacityError,
 	GrowStorageNodeDisks,
 	Sample,
+	increase_disk_size_if_required,
 	predict_linear,
 )
 from cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster import ObjectStorageCluster
-from cargo.object_storage.health.live import increase_disk_size_if_required
 from cargo.testing import use_test_settings
 
 HOUR = 3600
@@ -49,9 +49,8 @@ class GrowStorageDisksTestCase(IntegrationTestCase):
 		frappe.db.set_single_value("Cargo Settings", "storage_disk_predict_hours", 6)
 		frappe.db.set_single_value("Cargo Settings", "first_storage_disk_growth_percent", 50)
 		frappe.db.set_single_value("Cargo Settings", "storage_disk_min_hours_between_growth", 6)
-		frappe.db.set_single_value("Object Storage Health Settings", "disk_degraded_percent", 20)
+		frappe.db.set_single_value("Cargo Settings", "disk_degraded_percent", 20)
 		frappe.clear_document_cache("Cargo Settings", "Cargo Settings")
-		frappe.clear_document_cache("Object Storage Health Settings", "Object Storage Health Settings")
 		self.cluster = frappe.get_doc({"doctype": "Object Storage Cluster"}).insert()
 		self.gateway = self.add_machine(GATEWAY, 20)
 		self.storage = [self.add_machine(STORAGE, 100), self.add_machine(STORAGE, 100)]
@@ -414,7 +413,7 @@ class IntegrationTestIncreaseDiskSizeIfRequired(GrowStorageDisksTestCase):
 
 	def test_a_running_pipeline_does_nothing(self):
 		with patch(
-			"cargo.object_storage.doctype.object_storage_cluster.utils.get_running_pipeline",
+			"cargo.object_storage.automation.disk_full.get_running_pipeline",
 			return_value="pipeline-1",
 		):
 			grow = self.run_job([self.usage(used_gb=85)])

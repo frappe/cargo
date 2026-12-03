@@ -24,6 +24,11 @@ SETTINGS = {
 	"update_pilot_in_base_image": 0,
 	"storage_node_spread": "Separate hosts",
 	"storage_node_spread_within": "",
+	"disk_degraded_percent": 20,
+	"disk_critical_percent": 10,
+	"node_offline_seconds": 120,
+	"admin_timeout_seconds": 5,
+	"history_hours": 6,
 }
 SECRETS = {
 	"atlas_token": "test-atlas-token",
