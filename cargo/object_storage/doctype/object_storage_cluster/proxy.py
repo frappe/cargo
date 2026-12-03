@@ -57,6 +57,7 @@ class Proxy(Nginx):
 			"domain": self.cluster.wildcard_domain,
 			"s3_upstream": host_port(machine.address, self.cluster.s3_port),
 			"admin_upstream": host_port(machine.address, self.cluster.admin_port),
+			"rps": self.cluster.request_per_second,
 		}
 
 	@property
