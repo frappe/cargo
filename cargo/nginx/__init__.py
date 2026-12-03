@@ -24,10 +24,6 @@ from cargo.tls.doctype.service_certificate.service_certificate import (
 if typing.TYPE_CHECKING:
 	from cargo.cargo.doctype.machine.machine import Machine
 
-INSTALL_SCRIPT = ("nginx", "install.sh")
-CONFIG_DIRECTORY = "/etc/nginx/conf.d"
-CERTIFICATE_DIRECTORY = "/etc/nginx/tls"
-RELOAD = "nginx -t && systemctl reload nginx"
 PROBE_TIMEOUT_SECONDS = 10
 PROBE_ATTEMPTS = 6
 PROBE_INTERVAL_SECONDS = 10
@@ -36,10 +32,14 @@ PROBE_INTERVAL_SECONDS = 10
 class Nginx:
 	"""nginx on a service's public machines, all of them in DNS. A subclass names the machines,
 	its domains, the config template, what fills it in, and how to tell the service answers. Its
-	Service Certificate, named like its config, is copied to `CERTIFICATE_DIRECTORY` on each machine."""
+	Service Certificate, named like its config, is copied to `certificate_directory` on each machine."""
 
 	name: str
 	template: tuple[str, ...]
+	install_script: tuple[str, ...]
+	config_directory = "/etc/nginx/conf.d"
+	certificate_directory = "/etc/nginx/tls"
+	reload_command = "nginx -t && systemctl reload nginx"
 
 	@property
 	def machines(self) -> list[Machine]:
@@ -79,7 +79,7 @@ class Nginx:
 				],
 				outbound=[{"protocol": "any", "cidrs": ANYWHERE}],
 			)
-			machine.ssh_client.run(read_script("cargo", *INSTALL_SCRIPT), on_output=on_output)
+			machine.ssh_client.run(read_script("cargo", *self.install_script), on_output=on_output)
 			self.add_certificate(machine, certificate, on_output=on_output)
 			self.put_config(machine, config, on_output=on_output)
 
@@ -107,8 +107,8 @@ class Nginx:
 		self, machine: Machine, config: str, on_output: Callable[[str], None] | None = None
 	) -> None:
 		"""Copy the config to the machine, and reload nginx only if it passes `nginx -t`."""
-		put_file(machine, config, f"{CONFIG_DIRECTORY}/{self.name}.conf", on_output=on_output)
-		machine.ssh_client.run(RELOAD, on_output=on_output)
+		put_file(machine, config, f"{self.config_directory}/{self.name}.conf", on_output=on_output)
+		machine.ssh_client.run(self.reload_command, on_output=on_output)
 
 	def add_certificate(
 		self,
@@ -117,7 +117,7 @@ class Nginx:
 		on_output: Callable[[str], None] | None = None,
 	) -> None:
 		"""Copy the certificate and its key into a folder only root can read."""
-		machine.ssh_client.run(f"install -d -m 700 {CERTIFICATE_DIRECTORY}", on_output=on_output)
+		machine.ssh_client.run(f"install -d -m 700 {self.certificate_directory}", on_output=on_output)
 		put_file(machine, certificate.certificate, self.certificate_path, on_output=on_output)
 		put_file(
 			machine, certificate.get_password("private_key"), self.certificate_key_path, on_output=on_output
@@ -127,15 +127,15 @@ class Nginx:
 		"""Put the certificate on every machine and reload nginx."""
 		for machine in self.machines:
 			self.add_certificate(machine, certificate)
-			machine.ssh_client.run(RELOAD)
+			machine.ssh_client.run(self.reload_command)
 
 	@property
 	def certificate_path(self) -> str:
-		return f"{CERTIFICATE_DIRECTORY}/{self.name}.crt"
+		return f"{self.certificate_directory}/{self.name}.crt"
 
 	@property
 	def certificate_key_path(self) -> str:
-		return f"{CERTIFICATE_DIRECTORY}/{self.name}.key"
+		return f"{self.certificate_directory}/{self.name}.key"
 
 	def render(self, machine: Machine) -> str:
 		"""The nginx config for one machine. A value the template names and the context lacks
