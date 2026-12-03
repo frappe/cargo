@@ -302,6 +302,7 @@
    "label": "Metadata Bucket Access key"
   },
   {
+   "default": "100",
    "description": "Key based allowed requests per second",
    "fieldname": "request_per_second",
    "fieldtype": "Int",

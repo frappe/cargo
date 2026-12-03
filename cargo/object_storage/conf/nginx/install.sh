@@ -40,4 +40,4 @@ http {
 NGINX_CONF
 
 systemctl enable openresty
-systemctl restart openresty
+systemctl reload-or-restart openresty
