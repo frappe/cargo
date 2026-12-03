@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs over SSH on a service's public machine. Installs nginx in place of Caddy and starts it.
+# Runs over SSH on the datum host. Installs nginx in place of Caddy and starts it.
 set -euo pipefail
 
 systemctl disable --now caddy 2> /dev/null || true
