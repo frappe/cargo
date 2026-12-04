@@ -146,7 +146,7 @@ class GrowStorageNodeDisks:
 		sizes = [machine["disk_size_gb"] for machine in self.storage_machines]
 		current_gb = max(sizes, default=0)
 		if current_gb > min(sizes, default=0):
-			return current_gb
+			return min(current_gb, self.settings.max_storage_node_disk)
 
 		last_extention = self.get_last_extention()
 		if last_extention:
