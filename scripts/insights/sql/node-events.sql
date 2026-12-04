@@ -1,16 +1,18 @@
+SELECT * REPLACE (ts + toIntervalSecond(timeZoneOffset(toTimeZone(ts, 'Asia/Kolkata'))) AS ts) FROM (
 WITH
 anchor AS (SELECT max(ts) AS at FROM samples WHERE metric = 'garage_cluster_healthy'),
 machines AS (
   SELECT labels['machine'] AS machine, argMax(labels['cluster'], ts) AS cluster, argMax(labels['role'], ts) AS role
   FROM samples
-  WHERE resource_id = 'cargo' AND metric = 'cargo_machine' AND labels['role'] != 'cargo' AND ts > now() - INTERVAL 7 DAY
+  WHERE resource_id = 'cargo' AND metric = 'cargo_machine' AND labels['role'] IN ('storage', 'gateway') AND ts > now() - INTERVAL 7 DAY
   GROUP BY machine
 ),
 window_samples AS (
-  SELECT s.ts AS ts, s.metric AS metric, s.labels AS labels, s.value AS value, m.cluster AS cluster, m.machine AS machine, m.role AS role
+  SELECT toStartOfMinute(s.ts) AS ts, s.metric AS metric, s.labels AS labels, s.value AS value, m.cluster AS cluster, m.machine AS machine, m.role AS role
   FROM samples AS s
   INNER JOIN machines AS m ON m.machine = s.resource_id
-  WHERE s.metric IN ('garage_cluster_healthy', 'garage_api_admin_request_counter', 'garage_cluster_layout_node_disconnected_time', 'garage_rpc_request_counter')
+  WHERE s.ts < toStartOfMinute(now())
+    AND s.metric IN ('garage_cluster_healthy', 'garage_api_admin_request_counter', 'garage_cluster_layout_node_disconnected_time', 'garage_rpc_request_counter')
     AND s.ts >= (SELECT at FROM anchor) - INTERVAL 168 HOUR - INTERVAL 10 MINUTE
 ),
 nodes AS (
@@ -73,3 +75,4 @@ SELECT ts, cluster, machine, role, 'Cluster unhealthy' AS event, 'At least one n
 FROM cluster_grid WHERE level > 0
 )
 ORDER BY ts DESC
+)
