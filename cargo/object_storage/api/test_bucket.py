@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import frappe
 from frappe.exceptions import FrappeTypeError
@@ -14,6 +15,7 @@ from cargo.object_storage.api.bucket import (
 	create_bucket,
 	delete_bucket,
 	get_allowed_origins,
+	get_signed_url,
 	get_usage,
 	remove_credentials,
 	rotate_credentials,
@@ -37,6 +39,7 @@ INFO = {
 }
 # The origin of `central_url` in the test settings.
 DASHBOARD = "http://central.test"
+ENDPOINT = "https://s3.region.test"
 
 
 def garage_status(version: str) -> dict:
@@ -376,3 +379,72 @@ class IntegrationTestBucketApi(IntegrationTestCase):
 
 		self.assertTrue(frappe.db.exists("Bucket", BUCKET))
 		garage.set_bucket_cors_rules.assert_not_called()
+
+	@contextmanager
+	def signer(self):
+		"""A bucket with its key, and a caller asking for a signed URL. Signing is local, so S3 is never called."""
+		with self.caller():
+			create_bucket(name=BUCKET, region=self.region)
+			yield
+
+	def test_a_read_is_signed_for_the_bucket_with_the_key_cargo_holds(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="list_objects_v2",
+				params={"Prefix": "sites/", "Delimiter": "/"},
+			)
+
+		url = urlsplit(answer["url"])
+		query = parse_qs(url.query)
+		self.assertEqual((url.scheme, url.netloc, url.path), ("https", "s3.region.test", f"/{BUCKET}"))
+		self.assertEqual(query["prefix"], ["sites/"])
+		self.assertTrue(query["X-Amz-Credential"][0].startswith(f"{KEY['accessKeyId']}/"))
+		self.assertEqual(query["X-Amz-Expires"], ["300"])
+
+	def test_a_signed_url_never_names_another_bucket(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="get_object",
+				params={"Key": "sites/a/db.sql.gz"},
+			)
+
+		self.assertEqual(urlsplit(answer["url"]).path, f"/{BUCKET}/sites/a/db.sql.gz")
+
+	def test_only_reads_are_signed(self):
+		refused = (
+			("put_object", {"Key": "a"}),
+			("delete_object", {"Key": "a"}),
+			("get_object", {"Key": "a", "Bucket": "someone-else"}),
+			("list_objects_v2", {"Bucket": "someone-else"}),
+		)
+		with self.signer():
+			for operation, params in refused:
+				with (
+					self.subTest(operation=operation, params=params),
+					self.assertRaises(frappe.ValidationError),
+				):
+					get_signed_url(
+						name=BUCKET,
+						region=self.region,
+						endpoint_url=ENDPOINT,
+						operation=operation,
+						params=params,
+					)
+
+	def test_an_endpoint_that_is_not_a_bare_url_is_refused(self):
+		with self.signer():
+			for endpoint in ("ftp://s3.region.test", "https://s3.region.test/other", ""):
+				with self.subTest(endpoint=endpoint), self.assertRaises(frappe.ValidationError):
+					get_signed_url(
+						name=BUCKET,
+						region=self.region,
+						endpoint_url=endpoint,
+						operation="get_object",
+						params={"Key": "a"},
+					)
