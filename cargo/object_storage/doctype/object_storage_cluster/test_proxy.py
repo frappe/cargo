@@ -118,7 +118,9 @@ class IntegrationTestProxy(IntegrationTestCase):
 		self.assertIn("function _M.enforce(rate)", put_file.call_args_list[0].args[1])
 		self.assertEqual(
 			run.call_args.args[1],
-			"chmod 600 /etc/openresty/conf.d/object-storage.conf && openresty -t && systemctl reload openresty",
+			"chmod 644 /etc/openresty/lua/key_based_rps.lua"
+			" && chmod 600 /etc/openresty/conf.d/object-storage.conf"
+			" && openresty -t && systemctl reload openresty",
 		)
 
 	def test_every_gateway_routes_to_its_own_garage_and_is_in_dns(self):
