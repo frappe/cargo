@@ -336,6 +336,15 @@ class UnitTestAtlasClient(UnitTestCase):
 		asked = [call.args[0]["minimal"] for call in client.return_value.find_system_image.call_args_list]
 		self.assertEqual(asked, ["true", "false"])
 
+	def test_the_base_image_can_ask_for_another_ubuntu_version(self):
+		with patch("cargo.atlas_client.AtlasClient.from_settings") as client:
+			client.return_value.find_system_image.return_value = "img-1"
+			base_image_id()
+			base_image_id(os_version="24.04")
+
+		asked = [call.args[0]["os_version"] for call in client.return_value.find_system_image.call_args_list]
+		self.assertEqual(asked, [BASE_IMAGE_TAGS["os_version"], "24.04"])
+
 	def test_a_missing_machine_is_its_own_error(self):
 		with self.answer(404, {"error": {"code": "not_found", "message": "gone"}}):
 			with self.assertRaises(AtlasNotFound):

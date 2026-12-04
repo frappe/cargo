@@ -749,6 +749,19 @@ class IntegrationTestProxyRouting(IntegrationTestCase):
 		self.assertTrue(gateway_call.kwargs["has_public_ipv4"])
 		self.assertFalse(storage_call.kwargs["has_public_ipv4"])
 
+	def test_every_node_boots_on_ubuntu_24_04(self):
+		with (
+			patch(
+				"cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster.base_image_id"
+			) as base_image,
+			patch.object(MachineDoc, "request"),
+			patch.object(ObjectStorageCluster, "save"),
+		):
+			self.cluster.add_node(GATEWAY, cpu_millicores=1000, ram_gb=1, disk_gb=10)
+			self.cluster.add_node(STORAGE, cpu_millicores=1000, ram_gb=1, disk_gb=10)
+
+		self.assertEqual([call.kwargs for call in base_image.call_args_list], [{"os_version": "24.04"}] * 2)
+
 	def test_steps_that_install_over_ssh_outlast_the_ssh_calls_they_make(self):
 		"""The worker's default is 300s against SSH's 600s, so an unmarked step would be
 		killed partway through an install SSH would still have let finish."""
