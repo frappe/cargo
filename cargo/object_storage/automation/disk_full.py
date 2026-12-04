@@ -89,6 +89,14 @@ class GrowStorageNodeDisks:
 			)
 
 		disk_size_gb = self.get_required_disk_size()
+		if disk_size_gb <= current_gb:
+			frappe.throw(
+				_(
+					"The required disk size is {0} GB, but every storage disk is already {1} GB. "
+					"Check First Disk Growth and Predict Disk Usage Hours in Cargo Settings."
+				).format(disk_size_gb, current_gb)
+			)
+
 		self.cluster._grow_storage_disks.run_as_pipeline(disk_size_gb)
 
 	def get_samples(self) -> list[Sample]:
@@ -133,8 +141,12 @@ class GrowStorageNodeDisks:
 
 	def get_required_disk_size(self) -> int:
 		"""Disk size in GB: double the last growth, or what the fullest node needs Predict Disk
-		Usage Hours ahead to keep the degraded free space, whichever is larger."""
-		current_gb = max((machine["disk_size_gb"] for machine in self.storage_machines), default=0)
+		Usage Hours ahead to keep the degraded free space, whichever is larger. Uneven disks
+		mean an earlier growth was refused on some nodes, so that growth is finished first."""
+		sizes = [machine["disk_size_gb"] for machine in self.storage_machines]
+		current_gb = max(sizes, default=0)
+		if current_gb > min(sizes, default=0):
+			return min(current_gb, self.settings.max_storage_node_disk)
 
 		last_extention = self.get_last_extention()
 		if last_extention:
