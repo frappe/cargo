@@ -76,7 +76,9 @@
   "max_storage_node_disk",
   "storage_disk_predict_hours",
   "first_storage_disk_growth_percent",
-  "storage_disk_min_hours_between_growth"
+  "storage_disk_min_hours_between_growth",
+  "signed_urls_section",
+  "signable_operations"
  ],
  "fields": [
   {
@@ -368,6 +370,18 @@
    "label": "Hours Between Disk Growths",
    "non_negative": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "signed_urls_section",
+   "fieldtype": "Section Break",
+   "label": "Signed URLs"
+  },
+  {
+   "description": "The S3 operations Cargo signs a URL for, what a caller may set on each, and how long each URL stays valid. Cargo refuses any operation not listed here.",
+   "fieldname": "signable_operations",
+   "fieldtype": "Table",
+   "label": "Signable Operations",
+   "options": "Signable Operation"
   },
   {
    "fieldname": "one_click_image_section",
