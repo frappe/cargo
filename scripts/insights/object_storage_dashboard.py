@@ -1,6 +1,7 @@
 from workbook import (
 	MB_PER_SECOND,
 	PERCENT,
+	RED_LINE_AT_20,
 	RED_LINE_AT_80,
 	WHOLE,
 	Dashboard,
@@ -23,17 +24,6 @@ OVERVIEW = [
 	("max_cpu", "Busiest CPU", PERCENT),
 	("max_memory", "Highest Memory", PERCENT),
 ]
-
-NODE_TIMELINE = {
-	"x_column": dimension("time", "Datetime", "minute"),
-	"y_column": dimension("node"),
-	"value_column": {**measure("State", "level"), "data_type": "Integer"},
-	"min": 0,
-	"max": 3,
-	"palette": "sequential",
-	"show_values": False,
-	"number_format": WHOLE,
-}
 
 NODES = table(
 	rows=[
@@ -118,12 +108,42 @@ MACHINES = table(
 LOAD_LINE_AT_1 = [{"axis": "y", "value": 1, "label": "1", "color": "#e03636", "dashed": True}]
 
 
+GARAGE_LOGS = table(
+	rows=[
+		dimension("last_seen", "Datetime", "second"),
+		dimension("host"),
+		dimension("service"),
+		dimension("level"),
+		dimension("message"),
+	],
+	values=[measure("Count", "count", "sum")],
+	order_by="last_seen",
+)
+
+TIME_SERIES = [
+	"s3-errors", "rpc-errors", "garage-log-volume", "resync", "connected-nodes", "host-cpu", "host-memory", "host-load",
+	"host-root-disk", "garage-disk-used", "host-disk", "garage-block-io", "host-network", "s3-latency", "s3-requests",
+	"host-iowait",
+]  # fmt: skip
+PERIOD_COLUMNS = dict.fromkeys(TIME_SERIES, "time") | {"garage-logs": "last_seen", "node-events": "ts"}
+MACHINE_COLUMNS = dict.fromkeys(TIME_SERIES, "host") | {
+	"garage-logs": "host",
+	"machines": "machine",
+	"nodes": "machine",
+	"node-events": "machine",
+	"disk-usage": "machine",
+}
+
+
 def add_object_storage_dashboard(workbook: Workbook) -> None:
-	"""Garage cluster health, the machines it runs on, the S3 API, storage and cluster internals."""
+	"""Garage cluster health and errors, node failures, the machines it runs on, disk, network and S3 latency."""
 	dashboard = Dashboard(workbook, "Cargo - Object Storage", "cargo-object-storage")
 	chart = dashboard.chart
 
-	dashboard.heading("Overview")
+	dashboard.filter("Period", "Datetime", "calendar", "within", PERIOD_COLUMNS, "last 24 hours")
+	dashboard.filter("Machine", "String", "type", "=", MACHINE_COLUMNS)
+
+	dashboard.heading("Now")
 	dashboard.numbers(
 		"overview",
 		"Overview",
@@ -131,52 +151,59 @@ def add_object_storage_dashboard(workbook: Workbook) -> None:
 		"Health is the worst across nodes over the last 15 minutes. S3 covers the last 15 minutes, CPU the last 5.",
 	)
 
-	dashboard.heading("Nodes")
-	chart("node-timeline", "Node Health Timeline", "Heatmap", NODE_TIMELINE,
-		"One cell per scrape. Light is OK, 1 seen disconnected by peers (cluster row: unhealthy), 2 no data, 3 restarted.",
-		width=20, height=10)  # fmt: skip
+	dashboard.heading("Errors")
+	chart("s3-errors", "S3 Errors / s", "Line", line("err/s", "errors / s", {"decimals": 3}, "sum"),
+		"Errors per second by status code and endpoint. Empty means no errors.")  # fmt: skip
+	chart("rpc-errors", "RPC Errors and Timeouts / s", "Line", line("per s", "per s", {"decimals": 2}, "sum"),
+		"Failed and timed out calls between Garage nodes, per second. Should stay at 0.")  # fmt: skip
+	chart("garage-log-volume", "Warnings and Errors", "Line", line("Lines", "lines", WHOLE, "sum"),
+		"Log lines above info from each node, per 15 minutes, by service and level.")  # fmt: skip
+	chart("resync", "Resync Queue / Errored Blocks", "Line", line("Blocks", "blocks", WHOLE),
+		"Blocks waiting to be copied between nodes, and blocks that failed. Errored should stay at 0.")  # fmt: skip
+	chart("garage-logs", "Recent Warnings and Errors", "Table", GARAGE_LOGS,
+		"Distinct warning and error lines of each node, last 7 days. Timestamps are masked so repeats group.", width=20)  # fmt: skip
+
+	dashboard.heading("Node Failures")
 	chart("nodes", "Nodes", "Table", NODES,
-		"Each Garage node, whether it reports now, and its trouble over the last 7 days.", width=20, height=13)  # fmt: skip
-	chart("clusters", "Clusters", "Table", CLUSTERS,
-		"Latest Garage cluster state per object storage cluster.", width=20, height=8)  # fmt: skip
-	chart("disk-usage", "Disk Usage", "Table", DISK_USAGE,
-		"Latest disk usage per machine and Garage volume.", width=20, height=19)  # fmt: skip
+		"Each Garage node, whether it sent its last minute, and its trouble over the last 7 days.", width=20, height=9)  # fmt: skip
 	chart("node-events", "Node Events", "Table", NODE_EVENTS,
-		"Restarts, missed scrapes, peer disconnects and cluster-unhealthy ticks, last 7 days.", width=20, height=8)  # fmt: skip
+		"Restarts, missed minutes, peer disconnects and cluster-unhealthy minutes, last 7 days.")  # fmt: skip
+	chart("connected-nodes", "Connected Nodes", "Line", line("Connected", "nodes", WHOLE),
+		"Peers each node can see. A dip on one node only shows which link broke.")  # fmt: skip
+	chart("clusters", "Clusters", "Table", CLUSTERS,
+		"Latest Garage cluster state per object storage cluster.", width=20, height=6)  # fmt: skip
 
 	dashboard.heading("Machines")
 	chart("machines", "Machines", "Table", MACHINES,
-		"Latest machine metrics of each Cargo machine except the Cargo VM. CPU and network cover the last 5 minutes.",
-		width=20, height=13)  # fmt: skip
+		"Latest metrics of each Garage machine. CPU and network cover the last 5 minutes.", width=20, height=9)  # fmt: skip
 	chart("host-cpu", "CPU Busy", "Line", line("CPU", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_80),
 		"Share of CPU time not idle and not waiting on disk, per machine.")  # fmt: skip
 	chart("host-memory", "Memory Used", "Line", line("Memory", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_80),
 		"Memory in use (total minus available), per machine.")  # fmt: skip
 	chart("host-load", "Load per Core", "Line", line("Load", "per core", {"decimals": 2}, reference_lines=LOAD_LINE_AT_1),
-		"5 minute load average divided by CPU count. Above 1 means work is queuing.", height=14)  # fmt: skip
-	chart("host-network", "Network", "Line", line("MB/s", "MB / s", MB_PER_SECOND),
-		"MB per second received (in) and sent (out), per machine.", height=14)  # fmt: skip
-	chart("host-disk", "Disk I/O", "Line", line("MB/s", "MB / s", MB_PER_SECOND),
-		"MB per second read from and written to the machine disk.", width=20, height=13)  # fmt: skip
+		"5 minute load average divided by CPU count. Above 1 means work is queuing.")  # fmt: skip
+	chart("host-root-disk", "Root Disk Used", "Line", line("Used", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_80),
+		"Root filesystem used share, per machine.")  # fmt: skip
 
-	dashboard.heading("S3 API")
-	chart("s3-requests", "S3 Requests / s", "Line", line("req/s", "requests / s", {"decimals": 2}, "sum"),
-		"Requests per second by S3 endpoint, between Garage scrapes (every 5 minutes).")  # fmt: skip
-	chart("s3-errors", "S3 Errors / s", "Line", line("err/s", "errors / s", {"decimals": 3}, "sum"),
-		"Errors per second by status code and endpoint. Empty means no errors.")  # fmt: skip
-	chart("s3-latency", "S3 Avg Latency", "Line", line("Latency", "ms", {"decimals": 0, "suffix": " ms"}, "avg"),
-		"Average request time by endpoint. Gaps mean no requests to that endpoint.", width=20)  # fmt: skip
-
-	dashboard.heading("Storage")
-	chart("garage-disk-used", "Garage Disk Used", "Line", line("Used", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_80, show_data_points=True),
+	dashboard.heading("Disk")
+	chart("garage-disk-used", "Garage Disk Used", "Line", line("Used", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_80),
 		"Garage data volume used share per node.")  # fmt: skip
+	chart("disk-usage", "Disk Usage", "Table", DISK_USAGE,
+		"Latest disk usage per machine and Garage volume.")  # fmt: skip
+	chart("host-disk", "Disk I/O", "Line", line("MB/s", "MB / s", MB_PER_SECOND),
+		"MB per second read from and written to the machine disk.")  # fmt: skip
 	chart("garage-block-io", "Garage Block I/O", "Line", line("MB/s", "MB / s", MB_PER_SECOND, "sum"),
 		"MB per second Garage read from and wrote to its data blocks, per node.")  # fmt: skip
-	chart("resync", "Resync Queue / Errored Blocks", "Line", line("Blocks", "blocks", WHOLE),
-		"Blocks waiting to be copied between nodes, and blocks that failed. Errored should stay at 0.", width=20)  # fmt: skip
+	chart("host-iowait", "Disk Wait", "Line", line("Wait", "%", PERCENT, max=100, reference_lines=RED_LINE_AT_20),
+		"Share of CPU time spent waiting on disk, per machine. High wait with low MB/s means the disk is saturated by small synced writes.",
+		width=20)  # fmt: skip
 
-	dashboard.heading("Cluster Internals")
-	chart("connected-nodes", "Connected Nodes", "Line", line("Connected", "nodes", WHOLE),
-		"Peers each node can see. A dip on one node only shows which link broke.")  # fmt: skip
-	chart("rpc-errors", "RPC Errors and Timeouts / s", "Line", line("per s", "per s", {"decimals": 2}, "sum"),
-		"Failed and timed out calls between Garage nodes, per second. Should stay at 0.")  # fmt: skip
+	dashboard.heading("Network")
+	chart("host-network", "Network", "Line", line("MB/s", "MB / s", MB_PER_SECOND),
+		"MB per second received (in) and sent (out), per machine.", width=20)  # fmt: skip
+
+	dashboard.heading("Latency")
+	chart("s3-latency", "S3 Avg Latency", "Line", line("Latency", "ms", {"decimals": 0, "suffix": " ms"}, "avg"),
+		"Average request time by endpoint. Gaps mean no requests to that endpoint.")  # fmt: skip
+	chart("s3-requests", "S3 Requests / s", "Line", line("req/s", "requests / s", {"decimals": 2}, "sum"),
+		"Requests per second by S3 endpoint, between Garage scrapes (every minute).")  # fmt: skip
