@@ -13,11 +13,16 @@ case "$architecture" in
 	arm64) repository="http://openresty.org/package/arm64/$ID" ;;
 	*) echo "OpenResty publishes no package for $architecture" >&2; exit 1 ;;
 esac
+case "$ID" in
+	ubuntu) component="main" ;;
+	debian) component="openresty" ;;
+	*) echo "OpenResty publishes no package for $ID" >&2; exit 1 ;;
+esac
 
 apt-get update -y
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl gnupg ca-certificates
 curl -fsSL https://openresty.org/package/pubkey.gpg | gpg --dearmor --yes -o /usr/share/keyrings/openresty.gpg
-echo "deb [signed-by=/usr/share/keyrings/openresty.gpg] $repository $VERSION_CODENAME openresty" \
+echo "deb [signed-by=/usr/share/keyrings/openresty.gpg] $repository $VERSION_CODENAME $component" \
 	> /etc/apt/sources.list.d/openresty.list
 apt-get update -y
 DEBIAN_FRONTEND=noninteractive apt-get install -y openresty
