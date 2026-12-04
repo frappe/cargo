@@ -584,10 +584,19 @@ class ObjectStorageCluster(PipelineBuilder):
 
 	@task(queue="short")
 	def request_disk_growth(self, disk_gb: int) -> None:
-		"""Ask Atlas for the larger disk on every storage node still short of it."""
+		"""Ask Atlas for the larger disk on every storage node still short of it. One refusal
+		does not stop the rest: capacity is the smallest disk, so each node must be asked."""
+		refused = []
 		for machine in self.storage_nodes:
-			if machine.status == "Running" and machine.disk_size_gb < disk_gb:
+			if machine.status != "Running" or machine.disk_size_gb >= disk_gb:
+				continue
+			try:
 				machine.grow_disk(disk_gb)
+			except frappe.ValidationError as exception:
+				refused.append(f"{machine.name}: {exception}")
+
+		if refused:
+			frappe.throw("\n".join(refused))
 
 	@task(queue="short")
 	def wait_for_disk_growth(self, disk_gb: int) -> None:
