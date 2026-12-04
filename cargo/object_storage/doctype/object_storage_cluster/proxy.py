@@ -72,13 +72,15 @@ class Proxy(Nginx):
 	def put_config(
 		self, machine: Machine, config: str, on_output: Callable[[str], None] | None = None
 	) -> None:
-		"""Ship the rate limiter the config loads, and keep the config, which holds the admin
-		token, readable by root alone."""
+		"""Ship the rate limiter the config loads, readable by the workers, and keep the config,
+		which holds the admin token, readable by root alone."""
 		rate_limiter_config = Path(frappe.get_app_path("cargo", *RATE_LIMITER)).read_text()
-		put_file(machine, rate_limiter_config, f"{LUA_DIRECTORY}/{RATE_LIMITER[-1]}", on_output=on_output)
-		put_file(machine, config, f"{self.config_directory}/{self.name}.conf", on_output=on_output)
+		rate_limiter_path = f"{LUA_DIRECTORY}/{RATE_LIMITER[-1]}"
+		config_path = f"{self.config_directory}/{self.name}.conf"
+		put_file(machine, rate_limiter_config, rate_limiter_path, on_output=on_output)
+		put_file(machine, config, config_path, on_output=on_output)
 		machine.ssh_client.run(
-			f"chmod 600 {self.config_directory}/{self.name}.conf && {self.reload_command}",
+			f"chmod 644 {rate_limiter_path} && chmod 600 {config_path} && {self.reload_command}",
 			on_output=on_output,
 		)
 
