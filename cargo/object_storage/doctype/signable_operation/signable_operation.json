@@ -1,0 +1,53 @@
+{
+ "actions": [],
+ "creation": "2026-12-04 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "operation",
+  "parameters",
+  "expiry_seconds"
+ ],
+ "fields": [
+  {
+   "description": "An S3 operation as boto3 names it, such as get_object.",
+   "fieldname": "operation",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Operation",
+   "reqd": 1
+  },
+  {
+   "description": "The parameters a caller may set, separated by commas, such as Key, ContentType. Cargo always sets Bucket itself.",
+   "fieldname": "parameters",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Parameters"
+  },
+  {
+   "default": "300",
+   "description": "How long a URL signed for this operation stays valid. At most 604800, 7 days.",
+   "fieldname": "expiry_seconds",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Expiry (Seconds)",
+   "non_negative": 1,
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-04 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Object Storage",
+ "name": "Signable Operation",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -106,3 +106,16 @@ class AllowedOriginsResponse:
 
 	def asdict(self) -> dict[str, Any]:
 		return asdict(self)
+
+
+@dataclass
+class SignedUrlResponse:
+	"""A short-lived S3 URL for one read. The caller makes the request itself."""
+
+	name: str
+	region: str
+	operation: str
+	url: str
+
+	def asdict(self) -> dict[str, Any]:
+		return asdict(self)

@@ -54,6 +54,14 @@ def use_test_settings() -> None:
 	set_frappe_branches(FRAPPE_BRANCHES)
 	set_signup_apps(SIGNUP_APPS)
 	set_compliance_apps({})
+	set_signable_operations(
+		(
+			("list_objects_v2", "Prefix, Delimiter, MaxKeys, ContinuationToken", 300),
+			("get_object", "Key", 300),
+			("put_object", "Key, ContentType", 3600),
+			("delete_objects", "", 300),
+		)
+	)
 	frappe.clear_document_cache("Cargo Settings", "Cargo Settings")
 
 
@@ -80,6 +88,24 @@ def set_compliance_apps(compliance_apps: dict[str, str]) -> None:
 				"compliance_apps": apps,
 			}
 		).db_insert()
+
+
+def set_signable_operations(rows: tuple[tuple[str, str, int], ...]) -> None:
+	frappe.db.delete("Signable Operation", {"parenttype": "Cargo Settings"})
+	for index, (operation, parameters, expiry_seconds) in enumerate(rows, start=1):
+		frappe.get_doc(
+			{
+				"doctype": "Signable Operation",
+				"parent": "Cargo Settings",
+				"parenttype": "Cargo Settings",
+				"parentfield": "signable_operations",
+				"idx": index,
+				"operation": operation,
+				"parameters": parameters,
+				"expiry_seconds": expiry_seconds,
+			}
+		).db_insert()
+	frappe.clear_document_cache("Cargo Settings", "Cargo Settings")
 
 
 def set_settings_rows(
