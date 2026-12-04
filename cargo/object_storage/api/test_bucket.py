@@ -25,7 +25,7 @@ from cargo.object_storage.api.bucket import (
 )
 from cargo.object_storage.client import Error
 from cargo.object_storage.doctype.bucket.bucket import Bucket
-from cargo.testing import use_test_settings
+from cargo.testing import set_signable_operations, use_test_settings
 
 BUCKET = "team-alpha"
 BUCKET_ID = "b1"
@@ -440,10 +440,65 @@ class IntegrationTestBucketApi(IntegrationTestCase):
 		self.assertIn("delete", parse_qs(url.query, keep_blank_values=True))
 		self.assertEqual(parse_qs(url.query)["X-Amz-Expires"], ["300"])
 
-	def test_only_reads_and_batch_deletes_are_signed(self):
+	def test_an_upload_is_signed_for_its_key_and_type_and_lives_an_hour(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="put_object",
+				params={"Key": "media/a.png", "ContentType": "image/png"},
+			)
+
+		url = urlsplit(answer["url"])
+		query = parse_qs(url.query)
+		self.assertEqual(url.path, f"/{BUCKET}/media/a.png")
+		self.assertIn("content-type", query["X-Amz-SignedHeaders"][0])
+		self.assertEqual(query["X-Amz-Expires"], ["3600"])
+
+	def test_cargo_settings_decide_what_is_signed_and_for_how_long(self):
+		set_signable_operations((("get_object", "Key", 60),))
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="get_object",
+				params={"Key": "a"},
+			)
+			with self.assertRaisesRegex(frappe.ValidationError, "does not sign put_object"):
+				get_signed_url(
+					name=BUCKET,
+					region=self.region,
+					endpoint_url=ENDPOINT,
+					operation="put_object",
+					params={"Key": "a"},
+				)
+
+		self.assertEqual(parse_qs(urlsplit(answer["url"]).query)["X-Amz-Expires"], ["60"])
+
+	def test_a_signable_operation_s3_would_not_honour_is_refused_on_save(self):
+		rows = {
+			"an operation S3 lacks": ("open_bucket", "", 300),
+			"a parameter the operation lacks": ("get_object", "Key, Colour", 300),
+			"a caller-set bucket": ("get_object", "Key, Bucket", 300),
+			"a batch delete with parameters": ("delete_objects", "Delete", 300),
+			"an expiry past 7 days": ("get_object", "Key", 604801),
+		}
+		for name, (operation, parameters, expiry_seconds) in rows.items():
+			settings = frappe.get_single("Cargo Settings")
+			settings.set(
+				"signable_operations",
+				[{"operation": operation, "parameters": parameters, "expiry_seconds": expiry_seconds}],
+			)
+			with self.subTest(name), self.assertRaisesRegex(frappe.ValidationError, "Row 1"):
+				settings.validate_signable_operations()
+
+	def test_only_the_listed_operations_and_parameters_are_signed(self):
 		refused = (
-			("put_object", {"Key": "a"}),
+			("put_object", {"Key": "a", "ACL": "public-read"}),
 			("delete_object", {"Key": "a"}),
+			("copy_object", {"Key": "a", "CopySource": "other/a"}),
 			("delete_objects", {"Bucket": "someone-else"}),
 			("get_object", {"Key": "a", "Bucket": "someone-else"}),
 			("list_objects_v2", {"Bucket": "someone-else"}),
