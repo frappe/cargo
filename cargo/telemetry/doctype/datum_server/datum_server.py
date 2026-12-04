@@ -16,6 +16,7 @@ from frappe import _
 from frappe.utils import cint
 
 from cargo.atlas_client import AtlasClient, base_image_id
+from cargo.auditd import auditd_script
 from cargo.cargo.doctype.machine.machine import DEAD_MACHINE_STATES, Machine
 from cargo.client_models import TELEMETRY, NodeSpec
 from cargo.issuer import generate_machine_token
@@ -205,6 +206,11 @@ class DatumServer(PipelineBuilder):
 		with OutputLog(self, "setup_log", append=True) as log:
 			try:
 				machine.ssh_client.run(
+					auditd_script(),
+					timeout_seconds=SETUP_TIMEOUT,
+					on_output=log.write,
+				)
+				machine.ssh_client.run(
 					read_script(
 						"cargo",
 						"telemetry",
@@ -221,7 +227,7 @@ class DatumServer(PipelineBuilder):
 					title=f"{self.name} failed to set up",
 					message=frappe.get_traceback(with_context=True),
 				)
-				self.mark("Failed", "datum did not install. See the Setup Log.")
+				self.mark("Failed", "auditd or datum did not install. See the Setup Log.")
 				return False
 
 			# Nothing hands the host a token later, so a host without one is not set up.
