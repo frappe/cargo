@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import typing
+from collections.abc import Callable
+from pathlib import Path
 
 import frappe
 from frappe import _
 
 from cargo.atlas_client import host_port
-from cargo.nginx import Nginx, answers, require_public
+from cargo.nginx import Nginx, answers, put_file, require_public
 from cargo.object_storage.doctype.object_storage_cluster.utils import (
 	ensure_no_other_cluster_serving_or_setting_up,
 )
@@ -20,6 +22,8 @@ if typing.TYPE_CHECKING:
 S3_SITE_NAME = "s3-svc"
 S3_ADMIN_SITE_NAME = "s3-admin-svc"
 PROXY_SITE_NAMES = (S3_SITE_NAME, S3_ADMIN_SITE_NAME)
+RATE_LIMITER = ("object_storage", "conf", "nginx", "key_based_rps.lua")
+LUA_DIRECTORY = "/etc/openresty/lua"
 
 
 class Proxy(Nginx):
@@ -28,6 +32,10 @@ class Proxy(Nginx):
 
 	name = "object-storage"
 	template = ("object_storage", "conf", "nginx", "object-storage.conf")
+	install_script = ("object_storage", "conf", "nginx", "install.sh")
+	config_directory = "/etc/openresty/conf.d"
+	certificate_directory = "/etc/openresty/tls"
+	reload_command = "openresty -t && systemctl reload openresty"
 
 	def __init__(self, cluster: ObjectStorageCluster) -> None:
 		self.cluster = cluster
@@ -57,7 +65,22 @@ class Proxy(Nginx):
 			"domain": self.cluster.wildcard_domain,
 			"s3_upstream": host_port(machine.address, self.cluster.s3_port),
 			"admin_upstream": host_port(machine.address, self.cluster.admin_port),
+			"rps": self.cluster.request_per_second,
+			"admin_token": self.cluster.get_password("admin_token"),
 		}
+
+	def put_config(
+		self, machine: Machine, config: str, on_output: Callable[[str], None] | None = None
+	) -> None:
+		"""Ship the rate limiter the config loads, and keep the config, which holds the admin
+		token, readable by root alone."""
+		rate_limiter_config = Path(frappe.get_app_path("cargo", *RATE_LIMITER)).read_text()
+		put_file(machine, rate_limiter_config, f"{LUA_DIRECTORY}/{RATE_LIMITER[-1]}", on_output=on_output)
+		put_file(machine, config, f"{self.config_directory}/{self.name}.conf", on_output=on_output)
+		machine.ssh_client.run(
+			f"chmod 600 {self.config_directory}/{self.name}.conf && {self.reload_command}",
+			on_output=on_output,
+		)
 
 	@property
 	def is_serving(self) -> bool:

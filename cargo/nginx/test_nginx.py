@@ -28,6 +28,7 @@ def machine(number: int) -> SimpleNamespace:
 class SiteNginx(Nginx):
 	name = "object-storage"
 	template = ("object_storage", "conf", "nginx", "object-storage.conf")
+	install_script = ("telemetry", "conf", "nginx", "install.sh")
 	domains = ("s3-svc.example.test", "s3-admin-svc.example.test")
 
 	def __init__(self, context: dict[str, str] | None = None) -> None:
@@ -43,6 +44,8 @@ class SiteNginx(Nginx):
 			"domain": "example.test",
 			"s3_upstream": f"[{machine.address}]:3900",
 			"admin_upstream": f"[{machine.address}]:3903",
+			"rps": 100,
+			"admin_token": "admin-token",
 		}
 
 

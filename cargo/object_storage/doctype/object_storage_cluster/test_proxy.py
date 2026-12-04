@@ -85,6 +85,42 @@ class IntegrationTestProxy(IntegrationTestCase):
 		self.assertIn("OPTIONS 3600;", sent)
 		self.assertIn("add_header Vary Origin always;", sent)
 
+	def test_each_key_is_capped_at_the_cluster_rate(self):
+		self.cluster.db_set("request_per_second", 250)
+		with (
+			patch("cargo.nginx.AtlasClient"),
+			patch("cargo.atlas_client.AtlasClient"),
+			nginx_over_ssh() as (_, configs),
+		):
+			self.proxy().install()
+
+		sent = configs[GATEWAY_ADDRESS]
+		self.assertIn('require("key_based_rps").enforce(250)', sent)
+		self.assertIn("rewrite ^ /v2/GetKeyInfo break;", sent)
+		self.assertIn(f"proxy_pass http://[{GATEWAY_ADDRESS}]:{self.cluster.admin_port};", sent)
+		admin_token = frappe.get_doc("Object Storage Cluster", self.cluster.name).get_password("admin_token")
+		self.assertIn(f'proxy_set_header Authorization "Bearer {admin_token}";', sent)
+
+	def test_the_rate_limiter_ships_before_openresty_reloads(self):
+		proxy = self.proxy()
+		machine = proxy.machines[0]
+		with (
+			patch(f"{PROXY_MODULE}.put_file") as put_file,
+			patch.object(SSHClient, "run", autospec=True) as run,
+		):
+			proxy.put_config(machine, "config")
+
+		destinations = [call.args[2] for call in put_file.call_args_list]
+		self.assertEqual(
+			destinations,
+			["/etc/openresty/lua/key_based_rps.lua", "/etc/openresty/conf.d/object-storage.conf"],
+		)
+		self.assertIn("function _M.enforce(rate)", put_file.call_args_list[0].args[1])
+		self.assertEqual(
+			run.call_args.args[1],
+			"chmod 600 /etc/openresty/conf.d/object-storage.conf && openresty -t && systemctl reload openresty",
+		)
+
 	def test_every_gateway_routes_to_its_own_garage_and_is_in_dns(self):
 		self.add_machine(GATEWAY, SECOND_GATEWAY_ADDRESS, public_ipv4=SECOND_PUBLIC_IPV4)
 		with (
