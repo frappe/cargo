@@ -320,10 +320,10 @@ class AtlasClient:
 		return self.call(get_image, image_id)
 
 
-def base_image_id(minimal: bool = False) -> str:
+def base_image_id(minimal: bool = False, os_version: str = BASE_IMAGE_TAGS["os_version"]) -> str:
 	"""The Ubuntu system image a Cargo machine boots on, minimal or full. Throws when Atlas
 	has none."""
-	tags = {**BASE_IMAGE_TAGS, "minimal": "true" if minimal else "false"}
+	tags = {**BASE_IMAGE_TAGS, "os_version": os_version, "minimal": "true" if minimal else "false"}
 	image_id = AtlasClient.from_settings().find_system_image(tags)
 	if not image_id:
 		frappe.throw(
