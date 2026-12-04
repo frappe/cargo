@@ -11,3 +11,4 @@ cargo.patches.create_signing_key
 cargo.patches.remove_workflow_engine
 cargo.patches.apply_bucket_cors_rules
 cargo.patches.merge_health_settings_into_cargo_settings
+cargo.patches.seed_signable_operations
