@@ -68,6 +68,14 @@ class IntegrationTestBuilder(IntegrationTestCase):
 		):
 			self.assertIsNone(self.builder.get_unreachable_reason("fdaa:1::1d", "key"))
 
+	def test_each_image_installs_auditd_before_it_provisions(self):
+		with patch("cloudtoolkit.ssh.client.SSHClient.run") as run:
+			self.builder.run_provision_script_on_build_machine("fdaa:1::1d", "key", {})
+
+		self.assertEqual(run.call_count, 2)
+		self.assertIn("augenrules --load", run.call_args_list[0].args[0])
+		self.assertIn("IMAGE_TYPE", run.call_args_list[1].args[0])
+
 	def test_a_baked_machine_is_flushed_before_it_is_photographed(self):
 		"""Atlas snapshots a paused disk, so what is only in the page cache is lost."""
 		with patch("cloudtoolkit.ssh.client.SSHClient.run") as run:

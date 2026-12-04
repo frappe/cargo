@@ -412,7 +412,7 @@ class IntegrationTestTelemetryRouting(IntegrationTestCase):
 		with patch("cloudtoolkit.ssh.client.SSHClient.run") as ran:
 			self.server.start_setup_on_machine()
 
-		self.assertIn("export DATUM_COMMIT=abc1234", ran.call_args_list[0].args[0])
+		self.assertIn("export DATUM_COMMIT=abc1234", ran.call_args_list[1].args[0])
 
 	def test_a_blank_branch_falls_back_to_main(self):
 		self.server.branch = ""
@@ -628,13 +628,14 @@ class IntegrationTestDatumMetricsExporter(IntegrationTestCase):
 		with self.ssh() as ran:
 			self.assertTrue(self.server.start_setup_on_machine())
 
-		self.assertEqual(ran.call_count, 3)
-		self.assertIn("datum-refresh.timer", ran.call_args_list[1].args[0])
-		self.assertIn("Installs the Datum agent", ran.call_args_list[2].args[0])
+		self.assertEqual(ran.call_count, 4)
+		self.assertIn("augenrules --load", ran.call_args_list[0].args[0])
+		self.assertIn("datum-refresh.timer", ran.call_args_list[2].args[0])
+		self.assertIn("Installs the Datum agent", ran.call_args_list[3].args[0])
 
 	def test_a_metrics_exporter_that_will_not_install_fails_the_host(self):
 		"""Nothing hands the host a token later, so setup is the only chance."""
-		with self.ssh(side_effect=["", RuntimeError("Central refused the machine token")]):
+		with self.ssh(side_effect=["", "", RuntimeError("Central refused the machine token")]):
 			self.assertFalse(self.server.start_setup_on_machine())
 
 		self.server.reload()
