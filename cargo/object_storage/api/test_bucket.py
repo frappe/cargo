@@ -429,10 +429,22 @@ class IntegrationTestBucketApi(IntegrationTestCase):
 
 		self.assertEqual(urlsplit(answer["url"]).path, f"/{BUCKET}/sites/a/db.sql.gz")
 
-	def test_only_reads_are_signed(self):
+	def test_a_batch_delete_is_signed_as_a_post_to_the_bucket(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET, region=self.region, endpoint_url=ENDPOINT, operation="delete_objects"
+			)
+
+		url = urlsplit(answer["url"])
+		self.assertEqual(url.path, f"/{BUCKET}")
+		self.assertIn("delete", parse_qs(url.query, keep_blank_values=True))
+		self.assertEqual(parse_qs(url.query)["X-Amz-Expires"], ["300"])
+
+	def test_only_reads_and_batch_deletes_are_signed(self):
 		refused = (
 			("put_object", {"Key": "a"}),
 			("delete_object", {"Key": "a"}),
+			("delete_objects", {"Bucket": "someone-else"}),
 			("get_object", {"Key": "a", "Bucket": "someone-else"}),
 			("list_objects_v2", {"Bucket": "someone-else"}),
 		)
