@@ -24,6 +24,7 @@ class Proxy(Nginx):
 
 	name = "telemetry"
 	template = ("telemetry", "conf", "nginx", "telemetry.conf")
+	install_script = ("telemetry", "conf", "nginx", "install.sh")
 
 	def __init__(self, server: DatumServer) -> None:
 		self.server = server

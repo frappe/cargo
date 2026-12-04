@@ -21,6 +21,7 @@
   "garage_version",
   "garage_arch",
   "garage_binary",
+  "request_per_second",
   "column_break_garage",
   "metadata_dir",
   "data_dir",
@@ -299,10 +300,18 @@
    "fieldname": "metadata_bucket_access_key",
    "fieldtype": "Data",
    "label": "Metadata Bucket Access key"
+  },
+  {
+   "default": "100",
+   "description": "Key based allowed requests per second",
+   "fieldname": "request_per_second",
+   "fieldtype": "Int",
+   "label": "Request Per Second",
+   "reqd": 1
   }
  ],
  "grid_page_length": 50,
- "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
  "links": [
   {
    "group": "Machines",
@@ -315,7 +324,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-11-13 17:00:00.000000",
+ "modified": "2026-12-03 15:38:03.437782",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "Object Storage Cluster",
