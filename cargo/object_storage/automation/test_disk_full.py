@@ -223,6 +223,11 @@ class IntegrationTestRequiredDiskSize(GrowStorageDisksTestCase):
 
 		self.assertEqual(self.required(used_gb=200), 150)
 
+	def test_catching_up_never_passes_the_maximum(self):
+		frappe.db.set_value("Machine", self.storage[1], "disk_size_gb", 600)
+
+		self.assertEqual(self.required(), 500)
+
 
 class IntegrationTestGrow(GrowStorageDisksTestCase):
 	def grown_to(self) -> int | None:
