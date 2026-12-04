@@ -244,11 +244,30 @@ the cluster runs a Garage older than v2.3.0, which would ignore the origins.
 
 Returns the same shape as `set_allowed_origins`.
 
+### `get_signed_url`
+
+Takes `endpoint_url`, `operation` and `params`. Returns `name`, `region`, `operation` and `url`, an S3 URL signed with a key Cargo holds. The caller makes the request itself, so no secret and no object passes through Cargo.
+
+**Signable Operations** in Cargo Settings lists what Cargo signs: each operation as boto3 names it, the parameters a caller may set, and how long its URL stays valid. Cargo refuses any operation or parameter not listed. Saving the settings refuses an operation S3 does not have, a parameter it does not take, `Bucket` (Cargo always sets it to `name`), and an expiry over 7 days. A new site starts with these rows:
+
+| `operation` | `params` it takes | Expiry |
+|---|---|---|
+| `list_objects_v2` | `Prefix`, `Delimiter`, `MaxKeys`, `ContinuationToken` | 5 minutes |
+| `get_object` | `Key` | 5 minutes |
+| `put_object` | `Key`, `ContentType`. PUT the file with the same `Content-Type`, because it is signed | 1 hour, so a large file has time to finish |
+| `delete_objects` | None. POST the S3 `<Delete>` body, up to 1000 keys, to the URL | 5 minutes |
+
+The `delete_objects` body is not signed, so its URL deletes any key in the bucket until it expires. Keep it on the server; never hand it to a browser. `endpoint_url` is the region's public S3 gateway, `scheme://host`, which Central also gives benches. The URL is signed for that host.
+
+```json
+{"name": "acme-backups", "region": "blr", "operation": "get_object", "url": "https://s3.blr.example.com/acme-backups/sites/a/db.sql.gz?X-Amz-..."}
+```
+
 ## Who holds which key
 
 Cargo keeps the powerful token. Central never sees one.
 
 The cluster's `rpc_secret`, admin token and metrics token are minted on the host and stay
-there. Central's reach is exactly the calls above — it cannot change a layout, read a
-node, or touch an object. Object traffic never goes near either of them: a bench speaks S3 to
+there. Central's reach is exactly the calls above — it cannot change a layout or read a
+node, and it can only get a URL for an operation listed in Signable Operations. Object traffic never goes near either of them: a bench speaks S3 to
 the gateway directly, so a Cargo host being down stops new buckets, not existing ones.

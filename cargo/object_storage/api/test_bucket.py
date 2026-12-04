@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import frappe
 from frappe.exceptions import FrappeTypeError
@@ -14,6 +15,7 @@ from cargo.object_storage.api.bucket import (
 	create_bucket,
 	delete_bucket,
 	get_allowed_origins,
+	get_signed_url,
 	get_usage,
 	remove_credentials,
 	rotate_credentials,
@@ -23,7 +25,7 @@ from cargo.object_storage.api.bucket import (
 )
 from cargo.object_storage.client import Error
 from cargo.object_storage.doctype.bucket.bucket import Bucket
-from cargo.testing import use_test_settings
+from cargo.testing import set_signable_operations, use_test_settings
 
 BUCKET = "team-alpha"
 BUCKET_ID = "b1"
@@ -37,6 +39,7 @@ INFO = {
 }
 # The origin of `central_url` in the test settings.
 DASHBOARD = "http://central.test"
+ENDPOINT = "https://s3.region.test"
 
 
 def garage_status(version: str) -> dict:
@@ -389,3 +392,139 @@ class IntegrationTestBucketApi(IntegrationTestCase):
 
 		self.assertTrue(frappe.db.exists("Bucket", BUCKET))
 		garage.set_bucket_cors_rules.assert_not_called()
+
+	@contextmanager
+	def signer(self):
+		"""A bucket with its key, and a caller asking for a signed URL. Signing is local, so S3 is never called."""
+		with self.caller():
+			create_bucket(name=BUCKET, region=self.region)
+			yield
+
+	def test_a_read_is_signed_for_the_bucket_with_the_key_cargo_holds(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="list_objects_v2",
+				params={"Prefix": "sites/", "Delimiter": "/"},
+			)
+
+		url = urlsplit(answer["url"])
+		query = parse_qs(url.query)
+		self.assertEqual((url.scheme, url.netloc, url.path), ("https", "s3.region.test", f"/{BUCKET}"))
+		self.assertEqual(query["prefix"], ["sites/"])
+		self.assertTrue(query["X-Amz-Credential"][0].startswith(f"{KEY['accessKeyId']}/"))
+		self.assertEqual(query["X-Amz-Expires"], ["300"])
+
+	def test_a_signed_url_never_names_another_bucket(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="get_object",
+				params={"Key": "sites/a/db.sql.gz"},
+			)
+
+		self.assertEqual(urlsplit(answer["url"]).path, f"/{BUCKET}/sites/a/db.sql.gz")
+
+	def test_a_batch_delete_is_signed_as_a_post_to_the_bucket(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET, region=self.region, endpoint_url=ENDPOINT, operation="delete_objects"
+			)
+
+		url = urlsplit(answer["url"])
+		self.assertEqual(url.path, f"/{BUCKET}")
+		self.assertIn("delete", parse_qs(url.query, keep_blank_values=True))
+		self.assertEqual(parse_qs(url.query)["X-Amz-Expires"], ["300"])
+
+	def test_an_upload_is_signed_for_its_key_and_type_and_lives_an_hour(self):
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="put_object",
+				params={"Key": "media/a.png", "ContentType": "image/png"},
+			)
+
+		url = urlsplit(answer["url"])
+		query = parse_qs(url.query)
+		self.assertEqual(url.path, f"/{BUCKET}/media/a.png")
+		self.assertIn("content-type", query["X-Amz-SignedHeaders"][0])
+		self.assertEqual(query["X-Amz-Expires"], ["3600"])
+
+	def test_cargo_settings_decide_what_is_signed_and_for_how_long(self):
+		set_signable_operations((("get_object", "Key", 60),))
+		with self.signer():
+			answer = get_signed_url(
+				name=BUCKET,
+				region=self.region,
+				endpoint_url=ENDPOINT,
+				operation="get_object",
+				params={"Key": "a"},
+			)
+			with self.assertRaisesRegex(frappe.ValidationError, "does not sign put_object"):
+				get_signed_url(
+					name=BUCKET,
+					region=self.region,
+					endpoint_url=ENDPOINT,
+					operation="put_object",
+					params={"Key": "a"},
+				)
+
+		self.assertEqual(parse_qs(urlsplit(answer["url"]).query)["X-Amz-Expires"], ["60"])
+
+	def test_a_signable_operation_s3_would_not_honour_is_refused_on_save(self):
+		rows = {
+			"an operation S3 lacks": ("open_bucket", "", 300),
+			"a parameter the operation lacks": ("get_object", "Key, Colour", 300),
+			"a caller-set bucket": ("get_object", "Key, Bucket", 300),
+			"a batch delete with parameters": ("delete_objects", "Delete", 300),
+			"an expiry past 7 days": ("get_object", "Key", 604801),
+		}
+		for name, (operation, parameters, expiry_seconds) in rows.items():
+			settings = frappe.get_single("Cargo Settings")
+			settings.set(
+				"signable_operations",
+				[{"operation": operation, "parameters": parameters, "expiry_seconds": expiry_seconds}],
+			)
+			with self.subTest(name), self.assertRaisesRegex(frappe.ValidationError, "Row 1"):
+				settings.validate_signable_operations()
+
+	def test_only_the_listed_operations_and_parameters_are_signed(self):
+		refused = (
+			("put_object", {"Key": "a", "ACL": "public-read"}),
+			("delete_object", {"Key": "a"}),
+			("copy_object", {"Key": "a", "CopySource": "other/a"}),
+			("delete_objects", {"Bucket": "someone-else"}),
+			("get_object", {"Key": "a", "Bucket": "someone-else"}),
+			("list_objects_v2", {"Bucket": "someone-else"}),
+		)
+		with self.signer():
+			for operation, params in refused:
+				with (
+					self.subTest(operation=operation, params=params),
+					self.assertRaises(frappe.ValidationError),
+				):
+					get_signed_url(
+						name=BUCKET,
+						region=self.region,
+						endpoint_url=ENDPOINT,
+						operation=operation,
+						params=params,
+					)
+
+	def test_an_endpoint_that_is_not_a_bare_url_is_refused(self):
+		with self.signer():
+			for endpoint in ("ftp://s3.region.test", "https://s3.region.test/other", ""):
+				with self.subTest(endpoint=endpoint), self.assertRaises(frappe.ValidationError):
+					get_signed_url(
+						name=BUCKET,
+						region=self.region,
+						endpoint_url=endpoint,
+						operation="get_object",
+						params={"Key": "a"},
+					)

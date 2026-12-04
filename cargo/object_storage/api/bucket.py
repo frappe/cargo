@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 
 from cargo.auth import verify_token
+from cargo.object_storage import signed_urls
 from cargo.object_storage.doctype.bucket.bucket import Bucket
 from cargo.object_storage.models import (
 	AllowedOriginsResponse,
@@ -12,6 +13,7 @@ from cargo.object_storage.models import (
 	RemoveKeyResponse,
 	RotateCredentialsResponse,
 	SetQuotaResponse,
+	SignedUrlResponse,
 )
 
 
@@ -178,3 +180,16 @@ def set_allowed_origins(name: str, region: str, origins: list[str]) -> dict:
 	bucket.save(ignore_permissions=True)
 
 	return AllowedOriginsResponse(name=name, region=region, allowed_origins=bucket.origins).asdict()
+
+
+# nosemgrep: guest-whitelisted-method -- verify_token authenticates the caller below.
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@verify_token
+def get_signed_url(
+	name: str, region: str, endpoint_url: str, operation: str, params: dict | None = None
+) -> dict:
+	"""A short-lived S3 URL for one list, read, upload or batch delete on this bucket, signed
+	with a key Cargo holds."""
+	url = signed_urls.get_signed_url(bucket_for(name, region), region, endpoint_url, operation, params or {})
+
+	return SignedUrlResponse(name=name, region=region, operation=operation, url=url).asdict()
