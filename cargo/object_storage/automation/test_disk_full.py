@@ -9,6 +9,7 @@ from cloudtoolkit.pipeline.doctype.pipeline.exceptions import PipelineWaitTimeou
 from cloudtoolkit.ssh.client import SSHConnectionError, SSHError, SSHResult
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
+from cargo.atlas_client import AtlasError
 from cargo.client_models import GATEWAY, STORAGE
 from cargo.object_storage.automation.disk_full import (
 	DiskAtMaxCapacityError,
@@ -217,6 +218,16 @@ class IntegrationTestRequiredDiskSize(GrowStorageDisksTestCase):
 
 		self.assertEqual(self.required(), 500)
 
+	def test_uneven_disks_finish_the_last_growth_first(self):
+		frappe.db.set_value("Machine", self.storage[1], "disk_size_gb", 150)
+
+		self.assertEqual(self.required(used_gb=200), 150)
+
+	def test_catching_up_never_passes_the_maximum(self):
+		frappe.db.set_value("Machine", self.storage[1], "disk_size_gb", 600)
+
+		self.assertEqual(self.required(), 500)
+
 
 class IntegrationTestGrow(GrowStorageDisksTestCase):
 	def grown_to(self) -> int | None:
@@ -248,6 +259,19 @@ class IntegrationTestGrow(GrowStorageDisksTestCase):
 
 		with self.assertRaises(DiskAtMaxCapacityError):
 			self.grown_to()
+
+	def test_no_larger_size_is_refused_instead_of_a_pipeline(self):
+		frappe.db.set_single_value("Cargo Settings", "first_storage_disk_growth_percent", 0)
+		frappe.clear_document_cache("Cargo Settings", "Cargo Settings")
+
+		with (
+			patch.object(GrowStorageNodeDisks, "get_samples", return_value=[self.usage(0)]),
+			patch.object(ObjectStorageCluster, "_grow_storage_disks") as grow,
+			self.assertRaisesRegex(frappe.ValidationError, "already 100 GB"),
+		):
+			self.grower.grow()
+
+		grow.run_as_pipeline.assert_not_called()
 
 	def test_no_maximum_is_refused_before_anything_grows(self):
 		frappe.db.set_single_value("Cargo Settings", "max_storage_node_disk", 0)
@@ -299,6 +323,15 @@ class IntegrationTestGrowStorageDisksFlow(GrowStorageDisksTestCase):
 
 		vm_id = frappe.db.get_value("Machine", self.storage[0], "vm_id")
 		atlas.from_settings.return_value.grow_disk.assert_called_once_with(vm_id, 150 * 1024)
+
+	def test_a_refused_disk_does_not_stop_the_others(self):
+		with patch("cargo.atlas_client.AtlasClient") as atlas:
+			grow_disk = atlas.from_settings.return_value.grow_disk
+			grow_disk.side_effect = [AtlasError("409: The host has no room"), None]
+			with self.assertRaisesRegex(frappe.ValidationError, self.storage[0]):
+				self.cluster_doc().request_disk_growth(150)
+
+		self.assertEqual(grow_disk.call_count, 2)
 
 	def test_the_flow_waits_until_atlas_reports_the_new_size(self):
 		reported = {"current_state": "running", "network": {"mesh_ipv6": "fdaa::1"}}
