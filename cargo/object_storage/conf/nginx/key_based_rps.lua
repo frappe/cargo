@@ -93,15 +93,17 @@ local function get_age_seconds(amz_date)
 	return os.time(os.date("!*t", ngx.time())) - signed_at
 end
 
--- AWS's own window: a signed header is good for 15 minutes either way, a presigned URL until it expires.
 local function is_current(request)
 	local age = get_age_seconds(request.date)
+	-- No age or 15 mins in the future
 	if not age or age < -CLOCK_SKEW_SECONDS then
 		return false
 	end
+	-- Not presigned request then ensure signed in the last 15 mins
 	if not request.is_presigned then
 		return age <= CLOCK_SKEW_SECONDS
 	end
+	-- Presigned then we make sure it's in the presigned limits
 	local expires = tonumber(request.expires)
 	return expires ~= nil and expires <= MAX_PRESIGNED_EXPIRY_SECONDS and age <= expires
 end
