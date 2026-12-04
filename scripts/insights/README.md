@@ -26,5 +26,6 @@ The import updates the workbook titled Cargo, or creates it. Every query, chart 
 
 1. Write the query in `sql/<key>.sql`. Try it in Insights first.
 2. Add it to the dashboard with `chart("<key>", "<title>", "<chart type>", <config>, "<what it shows>")`. `line()` and `table()` in `workbook.py` build the config.
+3. On the Object Storage dashboard, add the key to `TIME_SERIES` (or to `PERIOD_COLUMNS` and `MACHINE_COLUMNS`) so the Period and Machine filters reach it. Line queries return a `host` column for the Machine filter.
 
 The key names the query `q-<key>` and the chart `c-<key>`. Keep a key once it is imported, so links to the chart keep working.
