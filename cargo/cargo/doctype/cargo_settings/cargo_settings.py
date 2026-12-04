@@ -22,6 +22,7 @@ class CargoSettings(Document):
 		from cargo.cargo.doctype.frappe_branch.frappe_branch import FrappeBranch
 		from cargo.cargo.doctype.signup_app.signup_app import SignupApp
 		from cargo.image_builder.doctype.compliance_app.compliance_app import ComplianceApp
+		from cargo.object_storage.doctype.signable_operation.signable_operation import SignableOperation
 
 		admin_timeout_seconds: DF.Int
 		atlas_tenant_id: DF.Int
@@ -54,6 +55,7 @@ class CargoSettings(Document):
 		one_click_repository_url: DF.Data | None
 		region: DF.Data
 		region_id: DF.Int
+		signable_operations: DF.Table[SignableOperation]
 		signing_key_id: DF.Data | None
 		signing_private_key: DF.Password | None
 		signup_apps: DF.Table[SignupApp]
@@ -71,6 +73,7 @@ class CargoSettings(Document):
 		self.wildcard_domain = (self.wildcard_domain or "").strip().strip(".").lower()
 		self.validate_signup_apps()
 		self.validate_health_thresholds()
+		self.validate_signable_operations()
 
 	def validate_signup_apps(self) -> None:
 		branches = {row.branch for row in self.frappe_branches}
@@ -85,6 +88,14 @@ class CargoSettings(Document):
 			if (row.app, row.frappe_branch) in seen:
 				frappe.throw(_("Signup app {0} is listed twice on {1}.").format(row.app, row.frappe_branch))
 			seen.add((row.app, row.frappe_branch))
+
+	def validate_signable_operations(self) -> None:
+		seen = set()
+		for row in self.signable_operations:
+			row.validate_operation()
+			if row.operation in seen:
+				frappe.throw(_("Signable operation {0} is listed twice.").format(row.operation))
+			seen.add(row.operation)
 
 	def validate_health_thresholds(self) -> None:
 		for fieldname in ("disk_degraded_percent", "disk_critical_percent"):

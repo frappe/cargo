@@ -188,7 +188,8 @@ def set_allowed_origins(name: str, region: str, origins: list[str]) -> dict:
 def get_signed_url(
 	name: str, region: str, endpoint_url: str, operation: str, params: dict | None = None
 ) -> dict:
-	"""A 5 minute S3 URL for one read on this bucket, signed with a key Cargo holds."""
+	"""A short-lived S3 URL for one list, read, upload or batch delete on this bucket, signed
+	with a key Cargo holds."""
 	url = signed_urls.get_signed_url(bucket_for(name, region), region, endpoint_url, operation, params or {})
 
 	return SignedUrlResponse(name=name, region=region, operation=operation, url=url).asdict()
