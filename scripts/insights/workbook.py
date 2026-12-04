@@ -8,6 +8,7 @@ PERCENT = {"decimals": 1, "suffix": "%"}
 MB_PER_SECOND = {"decimals": 2, "suffix": " MB/s"}
 WHOLE = {"decimals": 0}
 RED_LINE_AT_80 = [{"axis": "y", "value": 80, "label": "80%", "color": "#e03636", "dashed": True}]
+RED_LINE_AT_20 = [{"axis": "y", "value": 20, "label": "20%", "color": "#e03636", "dashed": True}]
 
 
 class Workbook:
@@ -92,6 +93,28 @@ class Dashboard:
 		self.new_row()
 		self.place({"type": "text", "text": f"<h3>{text}</h3>"}, 20, 2)
 		self.new_row()
+
+	def filter(
+		self,
+		name: str,
+		filter_type: str,
+		icon: str,
+		operator: str,
+		columns: dict[str, str],
+		default_value: str | None = None,
+	) -> None:
+		"""A dashboard filter on column `columns[key]` of each query `q-<key>`."""
+		item = {
+			"type": "filter",
+			"filter_name": name,
+			"filter_type": filter_type,
+			"icon": icon,
+			"default_operator": operator,
+			"links": {f"c-{key}": f"`q-{key}`.`{column}`" for key, column in columns.items()},
+		}
+		if default_value:
+			item["default_value"] = default_value
+		self.place(item, 4, 2)
 
 	def chart(
 		self,
