@@ -37,6 +37,7 @@ if typing.TYPE_CHECKING:
 
 	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 
+OBJECT_STORAGE_OS_VERSION = "24.04"
 # Garage wants a 32-byte hex string for its rpc_secret, which is 64 characters of one.
 SECRET_LENGTH = 64
 MACHINE_STEP_TIMEOUT = 3 * DEFAULT_TIMEOUT_SECONDS
@@ -191,7 +192,7 @@ class ObjectStorageCluster(PipelineBuilder):
 		machine: Machine = MachineDoc.request(
 			self,
 			spec,
-			base_image=base_image_id(),
+			base_image=base_image_id(os_version=OBJECT_STORAGE_OS_VERSION),
 			zone=self.region,
 			tags=self.get_node_tags(role),
 			placement_rules=self.get_node_placement_rules(role),
