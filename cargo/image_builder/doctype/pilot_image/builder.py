@@ -7,6 +7,7 @@ import frappe
 from cloudtoolkit.ssh.client import SSHClient, SSHError, read_script
 
 from cargo.atlas_client import RUNNING_STATE, STOPPED_STATE, AtlasClient, AtlasError
+from cargo.auditd import auditd_script
 from cargo.client_models import BUILDER, NodeSpec
 
 if TYPE_CHECKING:
@@ -76,16 +77,14 @@ class Builder:
 		environment: dict[str, str],
 		on_output: Callable[[str], None] | None = None,
 	) -> str:
-		"""Run the provision script on the machine."""
-		return (
-			SSHClient(address, private_key=private_key)
-			.run(
-				read_script("cargo", *PROVISION_SCRIPT, environment=environment),
-				timeout_seconds=PROVISION_TIMEOUT,
-				on_output=on_output,
-			)
-			.output
-		)
+		"""Install auditd, then run the provision script on the machine. Each VM made from the image has auditd."""
+		client = SSHClient(address, private_key=private_key)
+		client.run(auditd_script(), timeout_seconds=PROVISION_TIMEOUT, on_output=on_output)
+		return client.run(
+			read_script("cargo", *PROVISION_SCRIPT, environment=environment),
+			timeout_seconds=PROVISION_TIMEOUT,
+			on_output=on_output,
+		).output
 
 	def flush_build_machine(self, address: str, private_key: str) -> None:
 		"""Flush buffered filesystem writes before shutdown."""

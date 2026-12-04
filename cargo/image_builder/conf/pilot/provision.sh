@@ -427,6 +427,8 @@ rm -rf "/home/$BENCH_USER/.cache" "/home/$BENCH_USER/.npm"
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache
 journalctl --vacuum-size=10M > /dev/null 2>&1 || true
+# The build ran as root over SSH, so auditd logged each build command. Each VM must start with its own empty log.
+rm -f /var/log/audit/audit.log*
 # Lets `su - frappe` reach its user services. Quoted so the uid resolves at login, not as root here.
 cat >> "/home/$BENCH_USER/.bashrc" <<'USER_BUS'
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"

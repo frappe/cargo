@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils.password import get_decrypted_password
 
 from cargo.atlas_client import AtlasClient, host_port
+from cargo.auditd import auditd_script
 from cargo.client_models import GATEWAY, STORAGE
 from cargo.issuer import generate_machine_token
 from cargo.object_storage.client import Client, Error
@@ -186,6 +187,7 @@ class Setup(Client):
 		if on_output:
 			on_output(f"\n=== {machine['name']} ({machine['address']}) ===\n")
 
+		self.run(machine, auditd_script(), on_output)
 		self.run(
 			machine,
 			read_script("cargo", *CONF, "install.sh", environment=self.install_environment(machine)),

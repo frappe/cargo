@@ -69,7 +69,9 @@ Cargo holds the private key only while the machine is being baked, and drops it 
 6. Verifies the image: nginx is enabled at boot, and on Site and Apps images `site.local` answers `/api/method/ping`. The probe calls the loopback worker, because nginx serves the Central pending screen once the Base image has run `setup central`. It waits for the workers rather than reading one cold start as a broken image.
 7. Runs `pilot setup central`, which enables Central management and writes the hostname aliases. Site runs it again to write the site alias, which Base had no site for.
 8. Installs an enabled, boot-time prewarm service. Atlas starts an isolated guest for five minutes before it captures a memory snapshot; the service reaches the Frappe loopback worker directly and warms `/api/method/ping`, the site home page, `/login`, and an authenticated `/desk` response. It obtains a fresh session through Pilot's site-login API and logs out after the Desk request. It does not change Administrator's password. A Base image has no site and warms the Admin API only. The service removes its pending marker only after every probe and logout succeeds. Failure returns a nonzero status and systemd retries after five seconds, including after a restored guest resumes. Completion prevents another warmup run. Atlas still captures after its fixed wait and does not validate this marker.
-9. Removes the build caches.
+9. Removes the build caches and the build's audit log, so each VM starts with an empty audit log.
+
+Before `provision.sh`, each build runs `cargo/conf/auditd/install.sh`. So each VM that a user gets from a Cargo image has auditd with the Frappe Cloud audit rules. [Bootstrapping](bootstrapping.md) lists what the rules record. A build on an earlier Base image runs it too, so a new image always has the current rules.
 
 Atlas serves the authorized key from instance metadata on every authentication attempt, so no key is written to the disk and the snapshot carries none.
 
