@@ -554,7 +554,9 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 		with (
 			patch.object(MachineDoc, "get_password", return_value="key"),
 			patch.object(
-				Builder, "get_unreachable_reason", return_value="fdaa:1::1d does not answer a ping yet."
+				Builder,
+				"get_unreachable_reason",
+				return_value="fdaa:1::1d is not reachable on the network yet.",
 			),
 			patch.object(Builder, "run_provision_script_on_build_machine") as provision,
 			patch.object(PilotImage, "defer_current_task") as defer,
@@ -566,7 +568,7 @@ class IntegrationTestPilotImage(IntegrationTestCase):
 	def test_a_machine_that_is_not_ready_is_waited_for(self):
 		defer, provision = self.provision_unready_machine(self.image(status="Building"))
 
-		defer.assert_called_once_with("fdaa:1::1d does not answer a ping yet.")
+		defer.assert_called_once_with("fdaa:1::1d is not reachable on the network yet.")
 		provision.assert_not_called()
 
 	def test_a_machine_not_ready_past_the_wait_fails_the_build(self):
