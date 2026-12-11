@@ -16,17 +16,21 @@ class IntegrationTestBuilder(IntegrationTestCase):
 	def setUp(self):
 		self.builder = Builder()
 
-	def ping(self, returncode: int):
-		return patch(
-			"cargo.image_builder.doctype.pilot_image.builder.subprocess.run",
-			return_value=Mock(returncode=returncode),
-		)
+	def connect(self, **kwargs):
+		return patch("cargo.image_builder.doctype.pilot_image.builder.socket.create_connection", **kwargs)
 
-	def test_a_machine_on_the_mesh_answers_a_ping(self):
-		with self.ping(0):
-			self.assertTrue(self.builder.is_answering_ping("fdaa:1::1d"))
-		with self.ping(1):
-			self.assertFalse(self.builder.is_answering_ping("fdaa:1::1d"))
+	def test_a_machine_that_answers_or_refuses_sshd_is_reachable(self):
+		with self.connect() as connect:
+			self.assertTrue(self.builder.is_reachable("fdaa:1::1d"))
+		connect.assert_called_once_with(("fdaa:1::1d", 22), timeout=2)
+
+		with self.connect(side_effect=ConnectionRefusedError):
+			self.assertTrue(self.builder.is_reachable("fdaa:1::1d"))
+
+	def test_a_machine_without_network_is_not_reachable(self):
+		for error in (TimeoutError, OSError("No route to host")):
+			with self.subTest(error=error), self.connect(side_effect=error):
+				self.assertFalse(self.builder.is_reachable("fdaa:1::1d"))
 
 	def test_sshd_that_is_not_up_yet_is_not_accepting_ssh(self):
 		with patch("cloudtoolkit.ssh.client.SSHClient.run", side_effect=SSHError("refused")):
@@ -47,14 +51,14 @@ class IntegrationTestBuilder(IntegrationTestCase):
 
 	def test_each_check_names_why_the_machine_is_not_ready(self):
 		cases = (
-			((False, True, True), "ping"),
+			((False, True, True), "network"),
 			((True, False, True), "SSH"),
 			((True, True, False), "internet"),
 		)
-		for (pings, accepts_ssh, has_internet), reason in cases:
+		for (is_reachable, accepts_ssh, has_internet), reason in cases:
 			with (
 				self.subTest(reason=reason),
-				patch.object(Builder, "is_answering_ping", return_value=pings),
+				patch.object(Builder, "is_reachable", return_value=is_reachable),
 				patch.object(Builder, "is_accepting_ssh", return_value=accepts_ssh),
 				patch.object(Builder, "has_internet_access", return_value=has_internet),
 			):
@@ -62,7 +66,7 @@ class IntegrationTestBuilder(IntegrationTestCase):
 
 	def test_a_ready_machine_has_no_reason(self):
 		with (
-			patch.object(Builder, "is_answering_ping", return_value=True),
+			patch.object(Builder, "is_reachable", return_value=True),
 			patch.object(Builder, "is_accepting_ssh", return_value=True),
 			patch.object(Builder, "has_internet_access", return_value=True),
 		):

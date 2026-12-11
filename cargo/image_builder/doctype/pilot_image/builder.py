@@ -1,4 +1,4 @@
-import subprocess
+import socket
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 PROVISION_SCRIPT = ("image_builder", "conf", "pilot", "provision.sh")
 PROVISION_TIMEOUT = 3600
 SSH_PROBE_TIMEOUT = 15
+SSH_PORT = 22
+NETWORK_PROBE_TIMEOUT = 2
 FLUSH_TIMEOUT = 300
 STOP_TIMEOUT = 300
 STOP_INTERVAL = 5
@@ -40,17 +42,24 @@ class Builder:
 	def get_unreachable_reason(self, address: str, private_key: str) -> str | None:
 		"""Why the machine cannot be built on yet, or None. Atlas reports a machine running before
 		it has booted: it answers the network first, then SSH, then reaches the internet."""
-		if not self.is_answering_ping(address):
-			return frappe._("{0} does not answer a ping yet.").format(address)
+		if not self.is_reachable(address):
+			return frappe._("{0} is not reachable on the network yet.").format(address)
 		if not self.is_accepting_ssh(address, private_key):
-			return frappe._("{0} answers a ping but not SSH yet.").format(address)
+			return frappe._("{0} is reachable but does not accept SSH yet.").format(address)
 		if not self.has_internet_access(address, private_key):
 			return frappe._("{0} accepts SSH but cannot reach the internet yet.").format(address)
 		return None
 
-	def is_answering_ping(self, address: str) -> bool:
-		reply = subprocess.run(["ping", "-c", "1", "-W", "2", address], capture_output=True, check=False)
-		return reply.returncode == 0
+	def is_reachable(self, address: str) -> bool:
+		"""Whether the machine answers a TCP connection to sshd. A refusal also proves the network is up.
+		Not ICMP: ping needs a raw socket or unprivileged ICMP, which a sandboxed worker does not have."""
+		try:
+			socket.create_connection((address, SSH_PORT), timeout=NETWORK_PROBE_TIMEOUT).close()
+		except ConnectionRefusedError:
+			return True
+		except OSError:
+			return False
+		return True
 
 	def is_accepting_ssh(self, address: str, private_key: str) -> bool:
 		"""Whether sshd answers a trivial command. A missing ssh binary or an unusable key
