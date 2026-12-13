@@ -2,6 +2,7 @@
 -- description: S3 requests to object storage succeed.
 -- scope: Region
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 4
 -- A 5xx answer is bad. 403 and 404 are normal S3 answers, so they are good. The Garage nodes send with their own resource IDs, but the
 -- resource list has one resource for Cargo, so the query reports the object storage of the region as the one reporter 'cargo'.
