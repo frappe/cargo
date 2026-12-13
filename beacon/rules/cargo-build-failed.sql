@@ -14,6 +14,7 @@ FROM (
            argMax(labels['status'], ts) AS status, argMax(labels['image'], ts) AS image
     FROM datum.samples_recent
     WHERE metric = 'cargo_pilot_image_latest' AND resource_id = 'cargo' AND ts > now() - INTERVAL 3 HOUR
+      AND labels['frappe_branch'] != 'develop'
     GROUP BY key
 )
 WHERE status = 'Failed'

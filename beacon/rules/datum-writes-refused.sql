@@ -13,7 +13,7 @@
 SELECT {region:String} AS resource_id, sender AS alert_key, toFloat64(sum(refusals)) AS value,
        concat(toString(value), ' writes refused from ', sender, ' in 15 min (limit 10), status ',
               arrayStringConcat(arraySort(groupUniqArray(status)), ', ')) AS detail,
-       if(countIf(startsWith(status, '5')) > 0, 'High', 'Medium') AS severity
+       multiIf(like(sender, '%.staging%'), 'Low', countIf(startsWith(status, '5')) > 0, 'High', 'Medium') AS severity
 FROM (
     SELECT attributes['sender'] AS sender, attributes['status'] AS status,
            toUInt64OrDefault(attributes['count'], toUInt64(1)) AS refusals
