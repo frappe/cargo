@@ -5,8 +5,8 @@
 -- style: Line
 -- is_key_chart: 0
 -- sort_order: 50
--- The blocks that wait to be copied between nodes, and the blocks that failed to copy, summed over the Cargo machines. The object-storage-redundancy rule reads the failed blocks.
-SELECT ts, series, sum(blocks) AS value
+-- The blocks that wait to be copied between nodes, summed over the Cargo machines, and the blocks that failed to copy, as the highest count of one machine. Every storage node lists the same failed blocks, so a sum counts each one again for each node. The object-storage-redundancy rule reads the failed blocks the same way.
+SELECT ts, series, if(series = 'Failed', max(blocks), sum(blocks)) AS value
 FROM (
     SELECT toStartOfInterval(s.ts, toIntervalSecond({step:UInt32})) AS ts, s.resource_id AS machine,
            if(s.metric = 'garage_block_resync_queue_length', 'Waiting', 'Failed') AS series, max(s.value) AS blocks
