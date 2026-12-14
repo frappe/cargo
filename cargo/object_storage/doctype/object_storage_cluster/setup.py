@@ -222,7 +222,11 @@ class Setup(Client):
 	@property
 	def has_metadata_backup(self) -> bool:
 		cluster = self.cluster
-		return bool(cluster.metadata_backup_endpoint and cluster.metadata_bucket_access_key)
+		return bool(
+			cluster.metadata_backup_endpoint
+			and cluster.metadata_backup_region
+			and cluster.metadata_bucket_access_key
+		)
 
 	def get_backup_environment(self, machine: MachineRow) -> dict[str, str]:
 		"""Where this machine's own backups live. Keys reach the node through MMDS, never the
@@ -238,7 +242,7 @@ class Setup(Client):
 		return {
 			"TRANSFER_TIMEOUT": BACKUP_TRANSFER_TIMEOUT,
 			"BACKUP_ENDPOINT": cluster.metadata_backup_endpoint,
-			"BACKUP_REGION": cluster.region,
+			"BACKUP_REGION": cluster.metadata_backup_region,
 			"BACKUP_PREFIX": self.get_backup_prefix(machine),
 		}
 
@@ -256,7 +260,7 @@ class Setup(Client):
 		return boto3.client(
 			"s3",
 			endpoint_url=f"{endpoint.scheme}://{endpoint.netloc}",
-			region_name=cluster.region,
+			region_name=cluster.metadata_backup_region,
 			aws_access_key_id=cluster.metadata_bucket_access_key,
 			aws_secret_access_key=cluster.get_password("metadata_bucket_secret_key"),
 		)
