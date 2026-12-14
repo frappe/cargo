@@ -40,6 +40,7 @@ class IntegrationTestMetadataBackup(IntegrationTestCase):
 				"admin_token": "admin",
 				"metrics_token": "metrics",
 				"metadata_backup_endpoint": "https://s3.example.com/bucket",
+				"metadata_backup_region": "ap-south-1",
 				"metadata_bucket_access_key": "GK123",
 			}
 		).insert()
@@ -68,6 +69,14 @@ class IntegrationTestMetadataBackup(IntegrationTestCase):
 
 	def test_no_upload_without_a_backup_bucket(self):
 		self.cluster.db_set("metadata_backup_endpoint", None)
+
+		with patch("frappe.enqueue") as enqueue:
+			upload_metadata_snapshots()
+
+		enqueue.assert_not_called()
+
+	def test_no_upload_without_a_backup_region(self):
+		self.cluster.db_set("metadata_backup_region", None)
 
 		with patch("frappe.enqueue") as enqueue:
 			upload_metadata_snapshots()
@@ -161,6 +170,7 @@ class IntegrationTestMetadataBackup(IntegrationTestCase):
 		self.assertIn(f"export BACKUP_PREFIX={self.cluster.name}/{self.storage[0]}", sent)
 		self.assertIn(f"export SNAPSHOT={SNAPSHOT}", sent)
 		self.assertIn(f"export TRANSFER_TIMEOUT={BACKUP_TRANSFER_TIMEOUT}", sent)
+		self.assertIn("export BACKUP_REGION=ap-south-1", sent)
 		self.assertEqual(run.call_args.kwargs["timeout"], BACKUP_SSH_TIMEOUT)
 
 	def test_garage_is_told_to_snapshot_on_its_own(self):
@@ -180,6 +190,7 @@ class IntegrationTestMetadataRestore(IntegrationTestCase):
 		self.cluster.db_set(
 			{
 				"metadata_backup_endpoint": "https://s3.example.com/bucket",
+				"metadata_backup_region": "ap-south-1",
 				"metadata_bucket_access_key": "GK123",
 			}
 		)

@@ -78,6 +78,7 @@ class ObjectStorageCluster(PipelineBuilder):
 		last_metadata_snapshot_at: DF.Datetime | None
 		machines: DF.Table[ObjectStorageNode]
 		metadata_backup_endpoint: DF.Data | None
+		metadata_backup_region: DF.Data | None
 		metadata_bucket_access_key: DF.Data | None
 		metadata_bucket_secret_key: DF.Password | None
 		metadata_dir: DF.Data
