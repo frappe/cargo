@@ -8,7 +8,7 @@ set -euo pipefail
 : "${SNAPSHOT:?SNAPSHOT is required}"
 : "${BACKUP_ENDPOINT:?BACKUP_ENDPOINT is required}"
 : "${BACKUP_REGION:?BACKUP_REGION is required}"
-: "${BACKUP_PREFIX:?BACKUP_PREFIX is required}"
+: "${BACKUP_KEY:?BACKUP_KEY is required}"
 : "${TRANSFER_TIMEOUT:?TRANSFER_TIMEOUT is required}"
 
 SOURCE="$METADATA_DIR/snapshots/$SNAPSHOT/db.lmdb"
@@ -24,6 +24,6 @@ access_key=$(curl -fsS --max-time 5 --retry 30 --retry-delay 2 --retry-all-error
 secret_key=$(curl -fsS --max-time 5 --retry 30 --retry-delay 2 --retry-all-errors -H "X-metadata-token: $session" "$METADATA/meta-data/attributes/metadata_bucket_secret_key")
 install -d -m 700 "$(dirname "$SOURCE")"
 curl -fsS --max-time "$TRANSFER_TIMEOUT" --aws-sigv4 "aws:amz:$BACKUP_REGION:s3" -K - -o "$SOURCE.partial" \
-	"${BACKUP_ENDPOINT%/}/$BACKUP_PREFIX/$SNAPSHOT/db.lmdb" <<<"user = \"$access_key:$secret_key\""
+	"${BACKUP_ENDPOINT%/}/$BACKUP_KEY" <<<"user = \"$access_key:$secret_key\""
 mv "$SOURCE.partial" "$SOURCE"
-echo "fetched $BACKUP_PREFIX/$SNAPSHOT from the backup bucket"
+echo "fetched $BACKUP_KEY from the backup bucket"

@@ -230,7 +230,7 @@ class Setup(Client):
 			and cluster.metadata_bucket_access_key
 		)
 
-	def get_backup_environment(self, machine: MachineRow) -> dict[str, str]:
+	def get_backup_environment(self, machine: MachineRow, snapshot: str) -> dict[str, str]:
 		"""Where this machine's own backups live. Keys reach the node through MMDS, never the
 		SSH script."""
 		cluster = self.cluster
@@ -245,11 +245,15 @@ class Setup(Client):
 			"TRANSFER_TIMEOUT": BACKUP_TRANSFER_TIMEOUT,
 			"BACKUP_ENDPOINT": cluster.metadata_backup_endpoint,
 			"BACKUP_REGION": cluster.metadata_backup_region,
-			"BACKUP_PREFIX": self.get_backup_prefix(machine),
+			"BACKUP_KEY": self.get_backup_key(machine, snapshot),
 		}
 
 	def get_backup_prefix(self, machine: MachineRow) -> str:
 		return f"{self.cluster.name}/{machine['name']}"
+
+	def get_backup_key(self, machine: MachineRow, snapshot: str) -> str:
+		"""Garage names snapshots by time, with colons that curl's SigV4 signs unencoded."""
+		return f"{self.get_backup_prefix(machine)}/{snapshot.replace(':', '-')}/db.lmdb"
 
 	@cached_property
 	def backup_bucket(self) -> str:
@@ -269,9 +273,10 @@ class Setup(Client):
 
 	def has_metadata_backup_of(self, machine: MachineRow, snapshot: str) -> bool:
 		"""Whether the bucket holds this machine's own backup of the snapshot."""
-		key = f"{self.get_backup_prefix(machine)}/{snapshot}/db.lmdb"
 		try:
-			self.backup_client.head_object(Bucket=self.backup_bucket, Key=key)
+			self.backup_client.head_object(
+				Bucket=self.backup_bucket, Key=self.get_backup_key(machine, snapshot)
+			)
 		except ClientError as error:
 			if error.response["Error"]["Code"] in ("404", "NoSuchKey"):
 				return False
@@ -310,7 +315,7 @@ class Setup(Client):
 		environment = {
 			"METADATA_DIR": self.cluster.metadata_dir,
 			"SNAPSHOT": snapshot,
-			**self.get_backup_environment(machine),
+			**self.get_backup_environment(machine, snapshot),
 		}
 		return self.run(
 			machine,
@@ -362,7 +367,7 @@ class Setup(Client):
 		environment = {
 			"METADATA_DIR": self.cluster.metadata_dir,
 			"SNAPSHOT": snapshot,
-			**self.get_backup_environment(machine),
+			**self.get_backup_environment(machine, snapshot),
 		}
 		return self.run(
 			machine,

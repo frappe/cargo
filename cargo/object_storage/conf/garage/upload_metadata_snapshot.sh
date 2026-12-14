@@ -7,7 +7,7 @@ set -euo pipefail
 : "${METADATA_DIR:?METADATA_DIR is required}"
 : "${BACKUP_ENDPOINT:?BACKUP_ENDPOINT is required}"
 : "${BACKUP_REGION:?BACKUP_REGION is required}"
-: "${BACKUP_PREFIX:?BACKUP_PREFIX is required}"
+: "${BACKUP_KEY:?BACKUP_KEY is required}"
 : "${TRANSFER_TIMEOUT:?TRANSFER_TIMEOUT is required}"
 : "${SNAPSHOT:?SNAPSHOT is required}"
 
@@ -36,8 +36,7 @@ read_attribute() {
 access_key=$(read_attribute metadata_bucket_access_key)
 secret_key=$(read_attribute metadata_bucket_secret_key)
 
-key="$BACKUP_PREFIX/$SNAPSHOT/db.lmdb"
 # Keys go through a config on stdin so they never show in the process list.
 curl -fsS --max-time "$TRANSFER_TIMEOUT" --aws-sigv4 "aws:amz:$BACKUP_REGION:s3" -K - \
-	-T "$SOURCE" "${BACKUP_ENDPOINT%/}/$key" <<<"user = \"$access_key:$secret_key\""
-echo "uploaded $SNAPSHOT as $key"
+	-T "$SOURCE" "${BACKUP_ENDPOINT%/}/$BACKUP_KEY" <<<"user = \"$access_key:$secret_key\""
+echo "uploaded $SNAPSHOT as $BACKUP_KEY"
