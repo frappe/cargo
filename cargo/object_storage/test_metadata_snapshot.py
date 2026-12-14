@@ -167,7 +167,9 @@ class IntegrationTestMetadataBackup(IntegrationTestCase):
 		)
 		sent = run.call_args.args[1]
 		self.assertNotIn("s3cr3t-value", sent)
-		self.assertIn(f"export BACKUP_PREFIX={self.cluster.name}/{self.storage[0]}", sent)
+		self.assertIn(
+			f"export BACKUP_KEY={self.cluster.name}/{self.storage[0]}/2026-10-23T10-00-00Z/db.lmdb", sent
+		)
 		self.assertIn(f"export SNAPSHOT={SNAPSHOT}", sent)
 		self.assertIn(f"export TRANSFER_TIMEOUT={BACKUP_TRANSFER_TIMEOUT}", sent)
 		self.assertIn("export BACKUP_REGION=ap-south-1", sent)
@@ -288,7 +290,7 @@ class IntegrationTestMetadataRestore(IntegrationTestCase):
 			self.assertFalse(garage.has_metadata_backup_of(machine, SNAPSHOT))
 
 		client.return_value.head_object.assert_called_with(
-			Bucket="bucket", Key=f"{self.cluster.name}/{self.storage[0]}/{SNAPSHOT}/db.lmdb"
+			Bucket="bucket", Key=f"{self.cluster.name}/{self.storage[0]}/2026-10-23T10-00-00Z/db.lmdb"
 		)
 		self.assertEqual(client.call_args.kwargs["endpoint_url"], "https://s3.example.com")
 
