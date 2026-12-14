@@ -5,6 +5,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "provider",
   "vm_id",
   "reference_doctype",
   "reference_name",
@@ -29,6 +30,19 @@
  ],
  "fields": [
   {
+   "default": "Atlas",
+   "description": "Atlas builds and manages the VM. Generic is a host registered by hand and reached over SSH; disk, resize, firewall and public IP changes are manual.",
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Provider",
+   "options": "Atlas\nGeneric",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.provider !== 'Generic'",
    "description": "Empty until its cluster asks Atlas for the machine.",
    "fieldname": "vm_id",
    "fieldtype": "Data",
@@ -44,7 +58,7 @@
    "in_standard_filter": 1,
    "label": "Reference Document Type",
    "options": "DocType",
-   "read_only": 1,
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'",
    "reqd": 1
   },
   {
@@ -54,7 +68,7 @@
    "in_standard_filter": 1,
    "label": "Reference Name",
    "options": "reference_doctype",
-   "read_only": 1,
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'",
    "reqd": 1
   },
   {
@@ -64,14 +78,14 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Role",
-   "read_only": 1,
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'",
    "reqd": 1
   },
   {
    "fieldname": "zone",
    "fieldtype": "Data",
    "label": "Zone",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "fieldname": "column_break_state",
@@ -89,26 +103,26 @@
    "read_only": 1
   },
   {
-   "description": "Where this machine answers on the WG mesh. Derived by Atlas, not allocated.",
+   "description": "Where this machine answers on the internal network. Atlas derives it for Atlas machines; entered by hand for Generic ones.",
    "fieldname": "address",
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Address",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "description": "The public IPv4 address Atlas assigned this machine, if any. Gateways and the datum host serve their domains on it.",
    "fieldname": "public_ipv4",
    "fieldtype": "Data",
    "label": "Public IPv4",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "description": "The public IPv6 prefix Atlas assigned this machine, if any.",
    "fieldname": "public_ipv6",
    "fieldtype": "Data",
    "label": "Public IPv6",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "fieldname": "last_synced_at",
@@ -118,6 +132,7 @@
   },
   {
    "default": "0",
+   "depends_on": "eval:doc.provider !== 'Generic'",
    "description": "Atlas refuses to terminate this machine while set. Releasing it from its cluster clears it first.",
    "fieldname": "is_termination_protected",
    "fieldtype": "Check",
@@ -145,21 +160,21 @@
    "fieldname": "cpu_millicores",
    "fieldtype": "Int",
    "label": "CPU (millicores)",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "description": "Memory this machine was built with.",
    "fieldname": "ram_gb",
    "fieldtype": "Int",
    "label": "Memory (GB)",
-   "read_only": 1
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'"
   },
   {
    "description": "Disk this machine was built with. Its service decides the size, so machines of one cluster may differ.",
    "fieldname": "disk_size_gb",
    "fieldtype": "Int",
    "label": "Disk Size (GB)",
-   "read_only": 1,
+   "read_only_depends_on": "eval:doc.provider !== 'Generic'",
    "reqd": 1
   },
   {
@@ -184,7 +199,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-04 13:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Machine",

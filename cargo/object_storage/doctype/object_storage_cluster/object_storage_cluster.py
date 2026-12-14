@@ -602,14 +602,11 @@ class ObjectStorageCluster(PipelineBuilder):
 	@task(queue="short")
 	def wait_for_disk_growth(self, disk_gb: int) -> None:
 		"""Atlas grows a disk after it answers. Read each node now rather than wait for the sync."""
-		from cargo.atlas_client import AtlasClient
-
-		client = AtlasClient.from_settings()
 		short = []
 		for machine in self.storage_nodes:
 			if machine.status != "Running":
 				continue
-			machine.sync(client)
+			machine.sync()
 			if machine.disk_size_gb < disk_gb:
 				short.append(machine.name)
 
