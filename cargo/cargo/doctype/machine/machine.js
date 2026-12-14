@@ -3,9 +3,14 @@
 
 frappe.ui.form.on("Machine", {
 	refresh(frm) {
-		if (frm.is_new() || !frm.doc.vm_id) return;
+		if (frm.is_new()) return;
+		if (frm.doc.provider === "Generic") {
+			add_power_buttons(frm, GENERIC_POWER_ACTIONS_BY_STATUS);
+			return;
+		}
+		if (!frm.doc.vm_id) return;
 
-		add_power_buttons(frm);
+		add_power_buttons(frm, POWER_ACTIONS_BY_STATUS);
 		add_resize_buttons(frm);
 		add_public_ip_buttons(frm);
 	},
@@ -38,8 +43,12 @@ const POWER_ACTIONS_BY_STATUS = {
 	Broken: ["start", "stop", "restart"],
 };
 
-function add_power_buttons(frm) {
-	const allowed = POWER_ACTIONS_BY_STATUS[frm.doc.status] || [];
+const GENERIC_POWER_ACTIONS_BY_STATUS = {
+	Running: ["stop", "restart"],
+};
+
+function add_power_buttons(frm, actions_by_status) {
+	const allowed = actions_by_status[frm.doc.status] || [];
 	for (const { action, label, confirm } of POWER_ACTIONS) {
 		if (!allowed.includes(action)) continue;
 
@@ -55,12 +64,14 @@ function add_power_buttons(frm) {
 }
 
 function change_power_state(frm, action, label) {
-	frm.call("change_power_state", { action }).then(() =>
-		frappe.show_alert({
-			message: __("Asked Atlas to {0} the machine.", [label.toLowerCase()]),
-			indicator: "blue",
-		})
-	);
+	const message =
+		frm.doc.provider === "Generic"
+			? __("Asked the host to {0} over SSH.", [label.toLowerCase()])
+			: __("Asked Atlas to {0} the machine.", [label.toLowerCase()]);
+	frm.call("change_power_state", { action }).then(() => {
+		frappe.show_alert({ message, indicator: "blue" });
+		frm.reload_doc();
+	});
 }
 
 function add_resize_buttons(frm) {

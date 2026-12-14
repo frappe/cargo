@@ -64,6 +64,7 @@ class GrowStorageNodeDisks:
 				"reference_name": self.cluster.name,
 				"role": STORAGE,
 				"status": "Running",
+				"provider": "Atlas",
 			},
 			fields=["name", "disk_size_gb"],
 		)
