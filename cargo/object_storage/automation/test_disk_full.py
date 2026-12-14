@@ -490,3 +490,14 @@ class IntegrationTestIncreaseDiskSizeIfRequired(GrowStorageDisksTestCase):
 	def test_a_disk_at_the_maximum_raises_instead_of_adding_a_node(self):
 		with self.assertRaises(DiskAtMaxCapacityError):
 			self.run_job([self.usage(used_gb=85)], grow_error=DiskAtMaxCapacityError("at max"))
+
+
+class IntegrationTestStorageMachines(GrowStorageDisksTestCase):
+	def test_a_generic_storage_machine_is_never_grown(self):
+		generic = self.add_machine(STORAGE, 100)
+		frappe.db.set_value("Machine", generic, {"provider": "Generic", "vm_id": None})
+
+		names = [machine.name for machine in self.grower.storage_machines]
+
+		self.assertNotIn(generic, names)
+		self.assertEqual(sorted(names), sorted(self.storage))
