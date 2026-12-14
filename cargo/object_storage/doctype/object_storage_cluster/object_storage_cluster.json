@@ -27,6 +27,7 @@
   "data_dir",
   "last_metadata_snapshot_at",
   "metadata_backup_endpoint",
+  "metadata_backup_region",
   "metadata_bucket_secret_key",
   "metadata_bucket_access_key",
   "section_break_ports",
@@ -292,6 +293,12 @@
    "label": "Metadata Backup Endpoint"
   },
   {
+   "description": "Region the backup bucket lives in, used to sign requests, e.g. ap-south-1.",
+   "fieldname": "metadata_backup_region",
+   "fieldtype": "Data",
+   "label": "Metadata Backup Region"
+  },
+  {
    "fieldname": "metadata_bucket_secret_key",
    "fieldtype": "Password",
    "label": "Metadata Bucket Secret Key"
@@ -324,7 +331,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-03 15:38:03.437782",
+ "modified": "2026-12-14 14:30:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "Object Storage Cluster",
@@ -347,5 +354,6 @@
  "row_format": "Dynamic",
  "sort_field": "creation",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "track_changes": 1
 }

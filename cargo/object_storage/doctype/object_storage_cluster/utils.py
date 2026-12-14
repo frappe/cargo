@@ -137,7 +137,7 @@ def ensure_snapshot_is_backed_up(cluster: ObjectStorageCluster, snapshot: str, m
 	"""Every machine must have its own backup of the snapshot in the bucket."""
 	garage = cluster.garage_setup
 	if not garage.has_metadata_backup:
-		frappe.throw(_("Set a Metadata Backup Endpoint and keys before restoring metadata."))
+		frappe.throw(_("Set a Metadata Backup Endpoint, Region and keys before restoring metadata."))
 
 	missing = [name for name in machines if not garage.has_metadata_backup_of(garage.machine(name), snapshot)]
 	if missing:
