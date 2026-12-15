@@ -304,6 +304,8 @@ upstream="http://127.0.0.1:8000"
 admin="$ADMIN_UPSTREAM"
 bench_user="$BENCH_USER"
 marker="$PREWARM_MARKER"
+bench_toml="$BENCH_PATH/bench.toml"
+active_tokens="$BENCH_PATH/.active-jtis.json"
 attempts=12
 delay=5
 
@@ -382,8 +384,18 @@ warm_site() {
 	request "/api/method/ping" pong && request / ok && request /login ok && login_and_warm_desk
 }
 
+# The warmup tokens write per-machine admin state; the image starts without it.
+remove_admin_state() {
+	su - "\$bench_user" -c "sed -i '/^jwt_secret = /d' '\$bench_toml'"
+	rm -f "\$active_tokens"
+	sync
+}
+
 for _ in \$(seq 1 "\$attempts"); do
-	if warm_site && warm_admin; then
+	warm_site && warm_admin
+	warmed=\$?
+	remove_admin_state
+	if [ "\$warmed" = 0 ]; then
 		rm -f "\$marker"
 		sync
 		logger -t pilot-prewarm "Frappe is warm"
@@ -435,6 +447,28 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 USER_BUS
 chown "$BENCH_USER:" "/home/$BENCH_USER/.bashrc"
+
+# Per-machine admin state: each VM makes its own when it first needs it.
+as_bench_user "sed -i '/^jwt_secret = /d' '$BENCH_PATH/bench.toml'"
+rm -f "$BENCH_PATH/.active-jtis.json"
+for site_config in "$BENCH_PATH"/sites/*/site_config.json; do
+	[ -e "$site_config" ] || continue
+	as_bench_user "python3 -I - '$site_config'" <<'REMOVE_TOKEN'
+import json
+import sys
+
+with open(sys.argv[1], "r+") as file:
+    config = json.load(file)
+    config.pop("pilot_auth_token", None)
+    file.seek(0)
+    file.truncate()
+    json.dump(config, file, indent=1)
+REMOVE_TOKEN
+done
+if grep -qs '^jwt_secret = ' "$BENCH_PATH/bench.toml" || grep -qs '"pilot_auth_token"' "$BENCH_PATH"/sites/*/site_config.json; then
+	echo "Per-machine admin state is still in the image" >&2
+	exit 1
+fi
 
 # Atlas snapshots this disk while the guest runs. Flush writes such as the units above first.
 sync
