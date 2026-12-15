@@ -18,6 +18,7 @@ from cargo.atlas_client import base_image_id
 from cargo.cargo.doctype.machine.machine import DEAD_MACHINE_STATES
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
 from cargo.client_models import GATEWAY, STORAGE, NodeSpec, PlacementRule, Role
+from cargo.object_storage.doctype.object_storage_cluster.firewall import StorageFirewall
 from cargo.object_storage.doctype.object_storage_cluster.proxy import PROXY_SITE_NAMES, S3_SITE_NAME, Proxy
 from cargo.object_storage.doctype.object_storage_cluster.setup import BACKUP_SSH_TIMEOUT, Setup
 from cargo.object_storage.doctype.object_storage_cluster.utils import (
@@ -249,6 +250,7 @@ class ObjectStorageCluster(PipelineBuilder):
 
 	@flow
 	def _setup(self) -> None:
+		self.apply_storage_firewall()
 		machines_to_setup = self.discover_machines_to_setup()
 		failed_storage_node_setup = []
 		failed_gateway_node_setup = []
@@ -294,6 +296,11 @@ class ObjectStorageCluster(PipelineBuilder):
 			return
 
 		self.mark_cluster_status("Active", None)
+
+	@task
+	def apply_storage_firewall(self) -> None:
+		"""First, so the storage nodes already there admit a node that joins in this run."""
+		StorageFirewall(self).apply()
 
 	@task
 	def discover_machines_to_setup(self) -> list[str]:

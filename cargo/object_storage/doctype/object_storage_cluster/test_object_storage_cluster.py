@@ -26,6 +26,7 @@ from frappe.utils.password import (
 from cargo.cargo.doctype.machine.machine import Machine as MachineDoc
 from cargo.client_models import GATEWAY, STORAGE
 from cargo.object_storage.client import Client
+from cargo.object_storage.doctype.object_storage_cluster.firewall import StorageFirewall
 from cargo.object_storage.doctype.object_storage_cluster.object_storage_cluster import ObjectStorageCluster
 from cargo.object_storage.doctype.object_storage_cluster.proxy import Proxy
 from cargo.object_storage.doctype.object_storage_cluster.setup import Setup
@@ -256,8 +257,8 @@ class IntegrationTestLiveClusterRelease(IntegrationTestCase):
 			patch.object(ObjectStorageCluster, "_drain_and_release") as drain,
 			patch("cargo.nginx.AtlasClient") as atlas,
 		):
-			atlas.from_settings.return_value.set_dns_records.side_effect = (
-				lambda *_, **__: drain.run_as_pipeline.assert_not_called()
+			atlas.from_settings.return_value.set_dns_records.side_effect = lambda *_, **__: (
+				drain.run_as_pipeline.assert_not_called()
 			)
 			self.cluster.release_machines([self.gateway])
 
@@ -615,6 +616,7 @@ class IntegrationTestProxyRouting(IntegrationTestCase):
 		self.storage = self.add_machine(STORAGE)
 		frappe.db.set_value("Machine", self.gateway, "public_ipv4", "203.0.113.10")
 		self.cluster.reload()
+		self.firewall = self.enterContext(patch.object(StorageFirewall, "apply"))
 
 	add_machine = IntegrationTestObjectStorageCluster.add_machine
 
@@ -648,6 +650,19 @@ class IntegrationTestProxyRouting(IntegrationTestCase):
 		self.assertEqual(self.cluster.status, "Failed")
 		self.assertIn(self.gateway, self.cluster.error)
 		peers.assert_not_called()
+
+	def test_the_storage_firewall_is_set_before_any_node_joins(self):
+		def set_up(machine):
+			self.firewall.assert_called_once()
+			return False
+
+		with (
+			patch.object(Setup, "healthy_nodes", return_value=set()),
+			patch.object(ObjectStorageCluster, "start_setup_on_machine", side_effect=set_up) as started,
+		):
+			self.run_flow()
+
+		started.assert_called()
 
 	def test_a_cluster_is_ready_only_once_the_proxy_serves(self):
 		with self.everything_joined() as installed:
