@@ -13,6 +13,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, now_datetime
 
 from cargo.atlas_client import (
+	ANYWHERE,
 	AUTO_PUBLIC_IP,
 	DEAD_STATES,
 	MIB_PER_GB,
@@ -32,6 +33,18 @@ MachineStatus = Literal["Draft", "Pending", "Running", "Stopped", "Paused", "Bro
 DEAD_MACHINE_STATES = ("Broken", "Terminated")
 POWER_ACTIONS = ("start", "stop", "pause", "resume", "restart")
 FirewallRule = dict[str, str | list[str]]
+MESH_NETWORK = "fdaa::/16"
+# Port 80 stays shut until a service opens it on purpose, as `Nginx.install` does.
+SERVICE_MACHINE_FIREWALL = {
+	"enabled": True,
+	"inbound": [
+		{"protocol": "tcp", "ports": "1-79", "cidrs": [MESH_NETWORK]},
+		{"protocol": "tcp", "ports": "81-65535", "cidrs": [MESH_NETWORK]},
+		{"protocol": "udp", "cidrs": [MESH_NETWORK]},
+		{"protocol": "icmp", "cidrs": [MESH_NETWORK]},
+	],
+	"outbound": [{"protocol": "any", "cidrs": ANYWHERE}],
+}
 
 
 class Machine(Document):
@@ -143,6 +156,7 @@ class Machine(Document):
 				is_termination_protected=bool(self.is_termination_protected),
 				has_public_ipv4=has_public_ipv4,
 				is_privileged=is_privileged,
+				firewall=SERVICE_MACHINE_FIREWALL,
 			)
 		except Exception:
 			frappe.log_error(

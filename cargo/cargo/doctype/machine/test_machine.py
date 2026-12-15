@@ -25,6 +25,16 @@ def running_vm(mesh_ipv6: str | None = MESH_ADDRESS) -> dict:
 	}
 
 
+def admits_tcp_port(rule: dict, port: int) -> bool:
+	"""Whether one Atlas inbound rule lets a new TCP connection to `port` in."""
+	if rule["protocol"] not in ("tcp", "any"):
+		return False
+	if not rule.get("ports"):
+		return True
+	start, _, end = rule["ports"].partition("-")
+	return int(start) <= port <= int(end or start)
+
+
 class IntegrationTestMachine(IntegrationTestCase):
 	"""How a Machine takes what Atlas reports about it."""
 
@@ -108,6 +118,22 @@ class IntegrationTestMachine(IntegrationTestCase):
 			atlas.from_settings.return_value.create_vm.call_args.kwargs["is_termination_protected"]
 		)
 		self.assertTrue(machine.is_termination_protected)
+
+	def test_a_requested_machine_starts_with_port_80_shut(self):
+		"""Only a service that serves port 80 on purpose opens it."""
+		with patch("cargo.atlas_client.AtlasClient") as atlas:
+			create_vm = atlas.from_settings.return_value.create_vm
+			create_vm.return_value = {"id": f"vm-{frappe.generate_hash(length=8)}"}
+			Machine.request(
+				self.cluster,
+				NodeSpec(role="builder", cpu_millicores=1000, ram_gb=2, disk_gb=20),
+				base_image="img-1",
+			)
+
+		firewall = create_vm.call_args.kwargs["firewall"]
+		self.assertTrue(firewall["enabled"])
+		self.assertTrue(any(admits_tcp_port(rule, 22) for rule in firewall["inbound"]))
+		self.assertFalse(any(admits_tcp_port(rule, 80) for rule in firewall["inbound"]))
 
 	def test_the_protection_atlas_reports_is_recorded(self):
 		self.machine.sync(self.client({**running_vm(), "is_termination_protected": True}))

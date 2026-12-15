@@ -190,6 +190,7 @@ class AtlasClient:
 		is_termination_protected: bool = False,
 		has_public_ipv4: bool = False,
 		is_privileged: bool = False,
+		firewall: dict[str, Any] | None = None,
 	) -> dict[str, Any]:
 		"""Ask Atlas for one machine and return the record it made."""
 		payload = {
@@ -214,6 +215,9 @@ class AtlasClient:
 		# Lets tenant VMs reach the service over the mesh. Atlas allows it only for tenant 0.
 		if is_privileged:
 			payload["is_privileged"] = True
+		# Atlas applies it before the machine joins the mesh.
+		if firewall:
+			payload["firewall"] = firewall
 
 		created = self.call(create_virtual_machine, body=CreateVirtualMachinePayload.from_dict(payload))
 		if not isinstance(created, dict) or not created.get("id"):

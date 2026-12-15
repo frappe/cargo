@@ -162,6 +162,28 @@ class UnitTestAtlasClient(UnitTestCase):
 
 		self.assertTrue(request.body["is_termination_protected"])
 
+	def test_create_sends_the_firewall(self):
+		firewall = {
+			"enabled": True,
+			"inbound": [{"protocol": "tcp", "ports": "22", "cidrs": ["fdaa::/16"]}],
+			"outbound": [{"protocol": "any", "cidrs": ["0.0.0.0/0", "::/0"]}],
+		}
+		with self.answer(201, {"id": "vm-9"}) as request:
+			self.client.create_vm(
+				image_id="ubuntu-24.04",
+				cpu_millicores=1000,
+				memory_mib=1024,
+				disk_mib=1024,
+				public_key="key",
+				hostname="host",
+				firewall=firewall,
+			)
+
+		sent = request.body["firewall"]
+		self.assertTrue(sent["enabled"])
+		self.assertEqual(sent["inbound"], firewall["inbound"])
+		self.assertEqual(sent["outbound"], firewall["outbound"])
+
 	def test_attaching_a_public_ip_puts_the_versioned_route(self):
 		for version, route in (("IPv4", "public-ipv4"), ("IPv6", "public-ipv6")):
 			with self.subTest(version=version), self.answer(202, {"id": "vm-1"}) as request:
