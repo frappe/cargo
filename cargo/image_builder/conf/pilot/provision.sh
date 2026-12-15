@@ -305,6 +305,7 @@ admin="$ADMIN_UPSTREAM"
 bench_user="$BENCH_USER"
 marker="$PREWARM_MARKER"
 bench_toml="$BENCH_PATH/bench.toml"
+active_tokens="$BENCH_PATH/.active-jtis.json"
 attempts=12
 delay=5
 
@@ -384,15 +385,16 @@ warm_site() {
 }
 
 # The warmup tokens write per-machine admin state; the image starts without it.
-remove_jwt_secret() {
+remove_admin_state() {
 	su - "\$bench_user" -c "sed -i '/^jwt_secret = /d' '\$bench_toml'"
+	rm -f "\$active_tokens"
 	sync
 }
 
 for _ in \$(seq 1 "\$attempts"); do
 	warm_site && warm_admin
 	warmed=\$?
-	remove_jwt_secret
+	remove_admin_state
 	if [ "\$warmed" = 0 ]; then
 		rm -f "\$marker"
 		sync
@@ -446,6 +448,7 @@ chown "$BENCH_USER:" "/home/$BENCH_USER/.bashrc"
 
 # Per-machine admin state: each VM makes its own when it first needs it.
 as_bench_user "sed -i '/^jwt_secret = /d' '$BENCH_PATH/bench.toml'"
+rm -f "$BENCH_PATH/.active-jtis.json"
 for site_config in "$BENCH_PATH"/sites/*/site_config.json; do
 	[ -e "$site_config" ] || continue
 	as_bench_user "python3 -I - '$site_config'" <<'REMOVE_TOKEN'
