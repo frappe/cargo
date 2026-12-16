@@ -28,6 +28,7 @@ from cargo.object_storage.doctype.object_storage_cluster.utils import (
 	can_restore_metadata,
 	can_trigger_setup,
 	configure_storage_cluster_webhook,
+	ensure_atlas_machines,
 	ensure_no_other_active_cluster,
 )
 from cargo.object_storage.health import queue_cluster_metrics_exporters
@@ -156,6 +157,8 @@ class ObjectStorageCluster(PipelineBuilder):
 	def validate(self) -> None:
 		if self.status == "Active":
 			ensure_no_other_active_cluster(self)
+
+		ensure_atlas_machines(self)
 
 		if self.metrics_scrape_seconds < MIN_SCRAPE_SECONDS:
 			frappe.throw(
