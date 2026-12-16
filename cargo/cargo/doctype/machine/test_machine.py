@@ -417,6 +417,27 @@ class IntegrationTestGenericMachine(IntegrationTestCase):
 	def ssh(self, side_effect=None):
 		return patch(f"{Machine.__module__}.SSHClient.run", side_effect=side_effect)
 
+	def test_a_system_manager_can_register_a_host(self):
+		user = "generic-machine-admin@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Generic"}).insert()
+		frappe.get_doc("User", user).add_roles("System Manager")
+
+		frappe.set_user(user)
+		machine = frappe.get_doc(
+			{
+				"doctype": "Machine",
+				"provider": "Generic",
+				"reference_doctype": self.cluster.doctype,
+				"reference_name": self.cluster.name,
+				"role": "storage",
+				"disk_size_gb": 2000,
+				"address": MESH_ADDRESS,
+			}
+		).insert()
+
+		self.assertEqual(machine.owner, user)
+
 	def test_a_host_that_answers_over_ssh_is_running(self):
 		self.machine.db_set("status", "Draft")
 
