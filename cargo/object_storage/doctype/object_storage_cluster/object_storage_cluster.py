@@ -28,6 +28,7 @@ from cargo.object_storage.doctype.object_storage_cluster.utils import (
 	can_restore_metadata,
 	can_trigger_setup,
 	configure_storage_cluster_webhook,
+	ensure_atlas_machines,
 	ensure_no_other_active_cluster,
 )
 from cargo.object_storage.health import queue_cluster_metrics_exporters
@@ -156,6 +157,8 @@ class ObjectStorageCluster(PipelineBuilder):
 	def validate(self) -> None:
 		if self.status == "Active":
 			ensure_no_other_active_cluster(self)
+
+		ensure_atlas_machines(self)
 
 		if self.metrics_scrape_seconds < MIN_SCRAPE_SECONDS:
 			frappe.throw(
@@ -606,14 +609,11 @@ class ObjectStorageCluster(PipelineBuilder):
 	@task(queue="short")
 	def wait_for_disk_growth(self, disk_gb: int) -> None:
 		"""Atlas grows a disk after it answers. Read each node now rather than wait for the sync."""
-		from cargo.atlas_client import AtlasClient
-
-		client = AtlasClient.from_settings()
 		short = []
 		for machine in self.storage_nodes:
 			if machine.status != "Running":
 				continue
-			machine.sync(client)
+			machine.sync()
 			if machine.disk_size_gb < disk_gb:
 				short.append(machine.name)
 

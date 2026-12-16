@@ -197,6 +197,13 @@ class IntegrationTestSingleActiveCluster(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, self.cluster.name):
 			other_cluster.save()
 
+	def test_a_generic_machine_cannot_join_a_cluster(self):
+		generic = self.add_machine(STORAGE)
+		frappe.db.set_value("Machine", generic, {"provider": "Generic", "vm_id": None})
+
+		with self.assertRaisesRegex(frappe.ValidationError, generic):
+			frappe.get_doc("Object Storage Cluster", self.cluster.name).save()
+
 	def test_a_cluster_cannot_set_up_while_another_sets_up(self):
 		frappe.db.set_value("Object Storage Cluster", {"status": "Setting Up"}, "status", "Draft")
 		self.cluster.db_set("status", "Setting Up")
