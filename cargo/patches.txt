@@ -13,3 +13,4 @@ cargo.patches.apply_bucket_cors_rules
 cargo.patches.merge_health_settings_into_cargo_settings
 cargo.patches.seed_signable_operations
 cargo.patches.keep_scheduler_awake
+cargo.patches.set_machine_provider

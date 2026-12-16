@@ -242,6 +242,21 @@ def ensure_no_other_active_cluster(cluster: ObjectStorageCluster) -> None:
 		frappe.throw(_("Object Storage Cluster {0} is already Active.").format(active_cluster))
 
 
+def ensure_atlas_machines(cluster: ObjectStorageCluster) -> None:
+	"""Garage setup and disk growth need Atlas VMs, so other providers stay out until the SeaweedFS rework."""
+	machines = [row.machine for row in cluster.machines]
+	if not machines:
+		return
+
+	other_machines = frappe.get_all(
+		"Machine", filters={"name": ("in", machines), "provider": ("!=", "Atlas")}, pluck="name"
+	)
+	if other_machines:
+		frappe.throw(
+			_("Object Storage Cluster only supports Atlas machines: {0}").format(", ".join(other_machines))
+		)
+
+
 def ensure_no_other_cluster_serving_or_setting_up(cluster: ObjectStorageCluster) -> None:
 	"""Setup points the regional DNS records at its gateway, so it needs every other cluster idle.
 	The setup job checks again before it publishes, so two racing setups both fail instead."""
