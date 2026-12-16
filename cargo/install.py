@@ -37,6 +37,7 @@ def after_install() -> None:
 	record_upstreams()
 	initialize_signing_key()
 	complete_setup_wizard()
+	keep_scheduler_awake()
 
 
 def complete_setup_wizard() -> None:
@@ -49,6 +50,12 @@ def complete_setup_wizard() -> None:
 	from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
 
 	setup_complete({})
+
+
+def keep_scheduler_awake() -> None:
+	"""Frappe pauses the scheduler of a site under a Frappe Cloud domain when no user signed
+	in for `dormant_days`. Nobody signs in to Cargo, and its jobs keep the region running."""
+	frappe.db.set_single_value("System Settings", "dormant_days", 0)
 
 
 def record_upstreams() -> None:
@@ -64,4 +71,5 @@ def record_upstreams() -> None:
 	settings.wildcard_domain = os.getenv("WILDCARD_DOMAIN")
 	settings.central_webhook_secret = os.getenv("CENTRAL_WEBHOOK_SECRET")
 	settings.jwks_url = os.getenv("JWKS_URL")
+	settings.letsencrypt_email = os.getenv("LETSENCRYPT_EMAIL")
 	settings.save(ignore_permissions=True)
