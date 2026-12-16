@@ -67,10 +67,11 @@ The installation contract has these values:
 | `REGION` and `REGION_ID` | Atlas region name and numeric region ID. |
 | `CENTRAL_URL` | Central URL. Atlas uses `https://central.invalid` until this interface is available. |
 | `CENTRAL_WEBHOOK_SECRET` | Central webhook secret. Atlas uses `not-configured` until this interface is available. |
+| `LETSENCRYPT_EMAIL` | Optional. The Let's Encrypt account email for service certificates. Atlas sends the email from Atlas Settings. Without it, set Cargo Settings `letsencrypt_email` before Cargo issues a certificate. |
 
 ## Installation operation
 
-The script creates a `frappe` system user, installs Pilot, creates the bench and site, installs Cargo, deploys the workload, and restarts its workers. The Cargo install hook writes the configuration to Cargo Settings and completes the Frappe setup wizard.
+The script creates a `frappe` system user, installs Pilot, creates the bench and site, installs Cargo, deploys the workload, and restarts its workers. The Cargo install hook writes the configuration to Cargo Settings and completes the Frappe setup wizard. It also sets System Settings `dormant_days` to 0. Frappe pauses the scheduler of a site under a Frappe Cloud domain, such as `frappe.cloud` or `frappe.dev`, when no user signs in for that many days. Nobody signs in to Cargo, and its scheduled jobs build and repair the region.
 
 Cargo Settings stores `atlas_token` and `central_webhook_secret` as encrypted Password fields. Cargo reads these values with `get_password` when it makes an authenticated request.
 
