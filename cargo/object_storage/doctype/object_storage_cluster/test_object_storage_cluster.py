@@ -263,8 +263,8 @@ class IntegrationTestLiveClusterRelease(IntegrationTestCase):
 			patch.object(ObjectStorageCluster, "_drain_and_release") as drain,
 			patch("cargo.nginx.AtlasClient") as atlas,
 		):
-			atlas.from_settings.return_value.set_dns_records.side_effect = (
-				lambda *_, **__: drain.run_as_pipeline.assert_not_called()
+			atlas.from_settings.return_value.set_dns_records.side_effect = lambda *_, **__: (
+				drain.run_as_pipeline.assert_not_called()
 			)
 			self.cluster.release_machines([self.gateway])
 
