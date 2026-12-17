@@ -168,6 +168,7 @@ class SeaweedFSCluster(PipelineBuilder):
 		weed_changed = self.install_seaweedfs(machine)
 		self.set_up_mariadb(machine)
 		self.start_services(machine, weed_changed)
+		self.configure_admin(machine)
 
 	@task
 	def wait_for_ssh(self, machine: str) -> None:
@@ -219,6 +220,12 @@ class SeaweedFSCluster(PipelineBuilder):
 
 		if failed_units:
 			frappe.throw(_("Could not start {0} on {1}.").format(", ".join(failed_units), machine))
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def configure_admin(self, machine: str) -> None:
+		for service in self.get_machine_services(machine):
+			if service.service == "admin":
+				run_stage(frappe.get_doc("Machine", machine), stages.configure_admin, service)
 
 	def get_machine_services(self, machine: str) -> list["SeaweedFSClusterService"]:
 		services = []

@@ -512,7 +512,9 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 	def test_each_stage_runs_on_the_machine_in_order(self):
 		ran = self.set_up(self.ssd)
 
-		self.assertEqual(list(ran), ["install_seaweedfs", "set_up_mariadb", "start_services"])
+		self.assertEqual(
+			list(ran), ["install_seaweedfs", "set_up_mariadb", "start_services", "configure_admin"]
+		)
 		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
 
@@ -525,6 +527,14 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			[service.unit for service in services],
 			["seaweedfs-master.service", "seaweedfs-volume.service", "seaweedfs-worker.service"],
 		)
+
+	def test_the_admin_is_loaded_with_the_cluster_script(self):
+		_machine_doc, admin = self.set_up(self.ssd)["configure_admin"]
+		context = admin.get_context()
+
+		self.assertEqual(admin.service, "admin")
+		self.assertEqual(context["admin_script"], self.cluster.admin_script)
+		self.assertEqual(context["maintenance_interval_minutes"], self.cluster.maintenance_interval_minutes)
 
 	def test_a_new_weed_restarts_the_services(self):
 		self.assertTrue(self.set_up(self.hdd, weed_changed=True)["start_services"][-1])
