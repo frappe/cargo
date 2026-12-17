@@ -42,15 +42,13 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	files.directory(name="Create /etc/seaweedfs", path="/etc/seaweedfs", mode="755")
 	files.directory(name=f"Create {release}", path=release, mode="755")
 	files.download(name=f"Download SeaweedFS {version}", src=url, dest=f"{release}/weed.tar.gz")
-	server.shell(
-		name=f"Unpack SeaweedFS {version}",
-		commands=[
-			f"test -x {release}/weed || {{"
-			f' [ "$(md5sum {release}/weed.tar.gz | cut -d" " -f1)" = "$(curl -fsSL {url}.md5 | cut -d" " -f1)" ]'
-			f" && tar -xzf {release}/weed.tar.gz -C {release} weed"
-			f" || {{ rm -f {release}/weed.tar.gz; exit 1; }}; }}"
-		],
+	unpack = (
+		f"test -x {release}/weed || {{"
+		f' [ "$(md5sum {release}/weed.tar.gz | cut -d" " -f1)" = "$(curl -fsSL {url}.md5 | cut -d" " -f1)" ]'
+		f" && tar -xzf {release}/weed.tar.gz -C {release} weed"
+		f" || {{ rm -f {release}/weed.tar.gz; exit 1; }}; }}"
 	)
+	server.shell(name=f"Unpack SeaweedFS {version}", commands=[unpack])
 	return files.link(
 		name="Point /usr/local/bin/weed at it", path="/usr/local/bin/weed", target=f"{release}/weed"
 	)
@@ -99,6 +97,7 @@ def start_services(services: list["SeaweedFSClusterService"], weed_changed: bool
 		for path, template, mode in service.templates:
 			put = files.put(
 				name=f"Write {path}",
+				# nosemgrep: frappe-ssti -- template paths are fixed files shipped with the app.
 				src=io.StringIO(frappe.render_template(template, service.get_context(), is_path=True)),
 				dest=path,
 				user="root",
@@ -150,14 +149,12 @@ def configure_admin(admin: "SeaweedFSClusterService") -> OperationMeta:
 	)
 
 	url = f"http://{host_port(context['address'], context['port'])}"
-	return server.shell(
-		name="Load the admin script",
-		commands=[
-			"jar=$(mktemp) && trap 'rm -f \"$jar\"' EXIT"
-			f' && token=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 3 -c "$jar" {url}/login'
-			' | grep -o \'name="csrf_token" value="[^"]*"\' | cut -d\'"\' -f4)'
-			f' && curl -fsS -b "$jar" -c "$jar" -o /dev/null -d @{ADMIN_LOGIN} -d "csrf_token=$token" {url}/login'
-			f' && curl -fsS -b "$jar" -o /dev/null -X PUT -H "Content-Type: application/json"'
-			f" --data-binary @{ADMIN_SCRIPT_CONFIG} {url}/api/plugin/job-types/admin_script/config"
-		],
+	load = (
+		"jar=$(mktemp) && trap 'rm -f \"$jar\"' EXIT"
+		f' && token=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 3 -c "$jar" {url}/login'
+		' | grep -o \'name="csrf_token" value="[^"]*"\' | cut -d\'"\' -f4)'
+		f' && curl -fsS -b "$jar" -c "$jar" -o /dev/null -d @{ADMIN_LOGIN} -d "csrf_token=$token" {url}/login'
+		f' && curl -fsS -b "$jar" -o /dev/null -X PUT -H "Content-Type: application/json"'
+		f" --data-binary @{ADMIN_SCRIPT_CONFIG} {url}/api/plugin/job-types/admin_script/config"
 	)
+	return server.shell(name="Load the admin script", commands=[load])

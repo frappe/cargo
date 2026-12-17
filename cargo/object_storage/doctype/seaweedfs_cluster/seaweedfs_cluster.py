@@ -255,6 +255,7 @@ class SeaweedFSCluster(PipelineBuilder):
 	@property
 	def admin_script(self) -> str:
 		"""The admin server's maintenance script, rendered from the cluster's knobs."""
+		# nosemgrep: frappe-ssti -- a fixed template shipped with the app.
 		return frappe.render_template(
 			f"cargo/{CONF}/admin_script.weed",
 			{
@@ -272,7 +273,8 @@ class SeaweedFSCluster(PipelineBuilder):
 		if cint(self.maintenance_interval_minutes) < MINIMUM_MAINTENANCE_INTERVAL_MINUTES:
 			frappe.throw(
 				_("{0} must be at least {1}.").format(
-					self.meta.get_label("maintenance_interval_minutes"), MINIMUM_MAINTENANCE_INTERVAL_MINUTES
+					_(self.meta.get_label("maintenance_interval_minutes")),
+					MINIMUM_MAINTENANCE_INTERVAL_MINUTES,
 				)
 			)
 
@@ -284,10 +286,10 @@ class SeaweedFSCluster(PipelineBuilder):
 
 		for full_percent, quiet_for in knobs:
 			if not 0 < flt(self.get(full_percent)) <= 100:
-				frappe.throw(_("{0} must be between 1 and 100.").format(self.meta.get_label(full_percent)))
+				frappe.throw(_("{0} must be between 1 and 100.").format(_(self.meta.get_label(full_percent))))
 
 			if flt(self.get(quiet_for)) <= 0:
-				frappe.throw(_("{0} must be longer than zero.").format(self.meta.get_label(quiet_for)))
+				frappe.throw(_("{0} must be longer than zero.").format(_(self.meta.get_label(quiet_for))))
 
 	def validate_admin(self) -> None:
 		"""One admin schedules maintenance for every master, so a second would run each job twice."""
@@ -375,12 +377,14 @@ class SeaweedFSCluster(PipelineBuilder):
 		for fieldname in ("ssd_replication", "hdd_replication"):
 			replication = self.get(fieldname) or ""
 			if not REPLICATION_PATTERN.match(replication):
-				frappe.throw(_("{0} must be three digits, like 001.").format(self.meta.get_label(fieldname)))
+				frappe.throw(
+					_("{0} must be three digits, like 001.").format(_(self.meta.get_label(fieldname)))
+				)
 
 			if replication[:2] != "00":
 				frappe.throw(
 					_("{0} can only copy to other servers, like 001 or 002.").format(
-						self.meta.get_label(fieldname)
+						_(self.meta.get_label(fieldname))
 					)
 				)
 
