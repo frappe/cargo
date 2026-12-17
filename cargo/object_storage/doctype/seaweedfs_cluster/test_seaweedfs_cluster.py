@@ -136,7 +136,9 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.without_volume_on(self.hdds[-1])
 		self.cluster.status = "Active"
 
-		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 4 machines"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "hdd erasure coding needs volumes on at least 4 hdd machines"
+		):
 			self.cluster.save()
 
 	def test_three_hdd_volume_machines_save_without_erasure_coding(self):
@@ -153,7 +155,9 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.hdd_replication = "004"
 		self.cluster.status = "Active"
 
-		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 5 machines"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "hdd replication 004 needs volumes on at least 5 hdd machines"
+		):
 			self.cluster.save()
 
 	def test_ssd_replication_002_needs_three_ssd_volume_machines(self):
@@ -163,7 +167,9 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.ssd_replication = "002"
 		self.cluster.status = "Active"
 
-		with self.assertRaisesRegex(frappe.ValidationError, "ssd volumes need at least 3 machines"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "ssd replication 002 needs volumes on at least 3 ssd machines"
+		):
 			self.cluster.save()
 
 	def test_ssd_replication_is_ignored_without_ssd_volumes(self):
@@ -184,5 +190,15 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.hdd_replication = "004"
 		self.cluster.status = "Active"
 
-		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 5 machines"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "hdd replication 004 needs volumes on at least 5 hdd machines"
+		):
+			self.cluster.save()
+
+	def test_an_active_cluster_without_mariadb_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.services = [row for row in self.cluster.services if row.service != "mariadb"]
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "mariadb must run on at least 2 machines"):
 			self.cluster.save()

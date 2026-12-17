@@ -57,12 +57,15 @@ class SeaweedFSCluster(Document):
 		if self.status != "Active":
 			return
 
-		machines_by_service = {service: set() for service in MINIMUM_MACHINES_PER_SERVICE}
-		for row in self.services:
-			machines_by_service[row.service].add(row.machine)
+		service_map = {}
+		for service in self.services:
+			if service.service not in service_map:
+				service_map[service.service] = {service.machine}
+			else:
+				service_map[service.service].add(service.machine)
 
 		for service, minimum in MINIMUM_MACHINES_PER_SERVICE.items():
-			found = len(machines_by_service[service])
+			found = len(service_map.get(service, set()))
 			if found < minimum:
 				frappe.throw(
 					_("{0} must run on at least {1} machines in an Active cluster, found {2}.").format(
@@ -76,25 +79,43 @@ class SeaweedFSCluster(Document):
 		if self.status != "Active":
 			return
 
-		disk_types = {row.machine: row.disk_type for row in self.machines}
-		volume_machines = {"ssd": set(), "hdd": set()}
-		for row in self.services:
-			if row.service == "volume":
-				volume_machines[disk_types[row.machine]].add(row.machine)
+		volume_service_map = {"ssd": set(), "hdd": set()}
+		machine_type_map = {
+			"ssd": {machine.machine for machine in self.machines if machine.disk_type == "ssd"},
+			"hdd": {machine.machine for machine in self.machines if machine.disk_type == "hdd"},
+		}
+		for service in self.services:
+			if service.service == "volume":
+				if service.machine in machine_type_map["ssd"]:
+					volume_service_map["ssd"].add(service.machine)
+				if service.machine in machine_type_map["hdd"]:
+					volume_service_map["hdd"].add(service.machine)
 
-		required = {"ssd": copies(self.ssd_replication), "hdd": copies(self.hdd_replication)}
-		if self.hdd_erasure_coding:
-			required["hdd"] = max(
-				required["hdd"], math.ceil(ERASURE_CODING_SHARDS / ERASURE_CODING_PARITY_SHARDS)
+		if volume_service_map["ssd"] and len(volume_service_map["ssd"]) < copies(self.ssd_replication):
+			frappe.throw(
+				_("ssd replication {0} needs volumes on at least {1} ssd machines, found {2}.").format(
+					self.ssd_replication, copies(self.ssd_replication), len(volume_service_map["ssd"])
+				)
 			)
 
-		for disk_type, machines in volume_machines.items():
-			if machines and len(machines) < required[disk_type]:
-				frappe.throw(
-					_("{0} volumes need at least {1} machines in an Active cluster, found {2}.").format(
-						disk_type, required[disk_type], len(machines)
-					)
+		if volume_service_map["hdd"] and len(volume_service_map["hdd"]) < copies(self.hdd_replication):
+			frappe.throw(
+				_("hdd replication {0} needs volumes on at least {1} hdd machines, found {2}.").format(
+					self.hdd_replication, copies(self.hdd_replication), len(volume_service_map["hdd"])
 				)
+			)
+
+		minimum_erasure_coding_machines = math.ceil(ERASURE_CODING_SHARDS / ERASURE_CODING_PARITY_SHARDS)
+		if (
+			self.hdd_erasure_coding
+			and volume_service_map["hdd"]
+			and len(volume_service_map["hdd"]) < minimum_erasure_coding_machines
+		):
+			frappe.throw(
+				_("hdd erasure coding needs volumes on at least {0} hdd machines, found {1}.").format(
+					minimum_erasure_coding_machines, len(volume_service_map["hdd"])
+				)
+			)
 
 	def validate_replication(self) -> None:
 		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""
