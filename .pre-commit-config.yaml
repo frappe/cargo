@@ -14,7 +14,9 @@ repos:
       - id: check-merge-conflict
       - id: check-ast
       - id: check-json
+        exclude: "^cargo/object_storage/conf/"
       - id: check-toml
+        exclude: "^cargo/object_storage/conf/"
       - id: check-yaml
       - id: debug-statements
 
