@@ -28,10 +28,10 @@ DOMAIN_ROUTE = {
 }
 
 METADATA = "http://169.254.169.254/latest"
-# Pilot stops this command after 30 seconds, so a call that hangs must leave time for another try.
+# Pilot stops this command after 30 seconds. The last try must start early enough to end before that.
 TIMEOUT_SECONDS = 8
 DNS_TIMEOUT_SECONDS = 2
-ATTEMPTS = 10
+RETRY_WINDOW_SECONDS = 18
 RETRY_DELAY_SECONDS = 1
 # Cloudflare refuses the default Python-urllib user agent with HTTP 403.
 USER_AGENT = "bench-domain-provider/1"
@@ -123,14 +123,13 @@ def call(method: str, http_method: str, domain: str):
 
 def call_with_retry(method: str, http_method: str, domain: str):
 	"""Retry network errors and 5xx; Central's domain register and deregister are safe to repeat."""
-	for attempt in range(1, ATTEMPTS + 1):
+	deadline = time.monotonic() + RETRY_WINDOW_SECONDS
+	while True:
 		try:
 			return call(method, http_method, domain)
-		except urllib.error.HTTPError as error:
-			if error.code < 500 or attempt == ATTEMPTS:
-				raise
-		except OSError:
-			if attempt == ATTEMPTS:
+		except OSError as error:
+			is_refused = isinstance(error, urllib.error.HTTPError) and error.code < 500
+			if is_refused or time.monotonic() + RETRY_DELAY_SECONDS > deadline:
 				raise
 		time.sleep(RETRY_DELAY_SECONDS)
 

@@ -27,6 +27,19 @@ def http_error(code: int) -> urllib.error.HTTPError:
 	return urllib.error.HTTPError("https://central.test", code, "error", {}, None)
 
 
+class Clock:
+	"""A clock that only moves when the command waits."""
+
+	def __init__(self):
+		self.now = 0.0
+
+	def monotonic(self) -> float:
+		return self.now
+
+	def sleep(self, seconds: float) -> None:
+		self.now += seconds
+
+
 class TestDomainProviderRetry(TestCase):
 	def setUp(self):
 		self.provider = load_provider()
@@ -55,13 +68,24 @@ class TestDomainProviderRetry(TestCase):
 		self.assertEqual(call.call_count, 1)
 		self.sleep.assert_not_called()
 
-	def test_gives_up_after_the_last_attempt(self):
-		with patch.object(self.provider, "call", side_effect=TimeoutError()) as call:
-			with self.assertRaises(TimeoutError):
-				self.provider.call_with_retry("register_domain", "POST", "a.test")
+	def test_gives_up_before_pilot_stops_the_command(self):
+		for call_seconds in (0, 10):
+			with self.subTest(call_seconds=call_seconds):
+				clock = Clock()
 
-		self.assertEqual(call.call_count, self.provider.ATTEMPTS)
-		self.assertEqual(self.sleep.call_count, self.provider.ATTEMPTS - 1)
+				def time_out(*arguments, clock=clock, call_seconds=call_seconds):
+					clock.sleep(call_seconds)
+					raise TimeoutError
+
+				with (
+					patch.object(self.provider, "time", clock),
+					patch.object(self.provider, "call", side_effect=time_out) as call,
+					self.assertRaises(TimeoutError),
+				):
+					self.provider.call_with_retry("register_domain", "POST", "a.test")
+
+				self.assertLess(clock.now, 30)
+				self.assertGreater(call.call_count, 1)
 
 
 class CentralServer(BaseHTTPRequestHandler):
