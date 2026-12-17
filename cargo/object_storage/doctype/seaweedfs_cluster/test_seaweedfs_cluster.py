@@ -1,7 +1,10 @@
 # Copyright (c) 2026, Aradhya-Tripathi and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
+from cloudtoolkit.ssh.client import SSHClient
 from frappe.tests import IntegrationTestCase
 
 
@@ -306,3 +309,30 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "worker must run on at least 2 machines"):
 			self.cluster.save()
+
+	def test_installing_runs_the_install_script_on_every_machine(self):
+		self.cluster.save()
+
+		with patch.object(SSHClient, "run") as run:
+			self.cluster.install_on_machines()
+
+		self.assertEqual(run.call_count, 2)
+		for call in run.call_args_list:
+			self.assertIn("linux_${arch}_large_disk.tar.gz", call.args[0])
+			self.assertEqual(call.kwargs["environment"], {"SEAWEEDFS_VERSION": "4.56"})
+
+	def test_a_version_that_is_not_a_release_number_is_refused(self):
+		self.cluster.seaweedfs_version = "4.56/../enterprise"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must be a release number"):
+			self.cluster.save()
+
+	def test_installing_downloads_only_from_the_open_source_releases(self):
+		self.cluster.save()
+
+		with patch.object(SSHClient, "run") as run:
+			self.cluster.install_on_machines()
+
+		script = run.call_args.args[0]
+		self.assertIn("https://github.com/seaweedfs/seaweedfs/releases/download/$SEAWEEDFS_VERSION/", script)
+		self.assertEqual(script.count("https://"), 1)
