@@ -2,8 +2,11 @@
 """Route custom domains for this bench through Frappe Central."""
 
 import argparse
+import contextlib
 import json
+import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -25,11 +28,56 @@ DOMAIN_ROUTE = {
 }
 
 METADATA = "http://169.254.169.254/latest"
-TIMEOUT_SECONDS = 30
+# Pilot stops this command after 30 seconds, so a call that hangs must leave time for another try.
+TIMEOUT_SECONDS = 8
+DNS_TIMEOUT_SECONDS = 2
 ATTEMPTS = 10
 RETRY_DELAY_SECONDS = 1
 # Cloudflare refuses the default Python-urllib user agent with HTTP 403.
 USER_AGENT = "bench-domain-provider/1"
+
+# Pilot reads these exit codes: 2 is a refusal, and 75 means "no answer, try again later".
+REFUSED_EXIT_CODE = 2
+UNAVAILABLE_EXIT_CODE = 75
+
+
+class CentralResolver:
+	"""Finds the address of Central by DNS, or in the VM metadata when DNS gives no answer.
+
+	A VM that resumes from a memory snapshot can run before its DNS works. DNS is always the first
+	choice, so a change of Central's address needs no change here. TLS still checks the host name."""
+
+	def __init__(self, host: str, addresses: list[str]):
+		self.host = host
+		self.addresses = addresses
+		self.system_lookup = socket.getaddrinfo
+
+	def install(self) -> None:
+		"""Make each connection of this process use the resolver."""
+		socket.getaddrinfo = self.find
+
+	def find(self, host, port, *arguments, **options) -> list[tuple]:
+		"""The answer of `socket.getaddrinfo`."""
+		if host != self.host:
+			return self.system_lookup(host, port, *arguments, **options)
+
+		return self.find_by_dns(host, port, *arguments, **options) or [
+			(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))
+			for address in self.addresses
+		]
+
+	def find_by_dns(self, *arguments, **options) -> list[tuple]:
+		"""The DNS answer, or an empty list. A lookup has no time limit of its own, so it runs in a thread."""
+		answers = []
+
+		def look_up() -> None:
+			with contextlib.suppress(OSError):
+				answers.extend(self.system_lookup(*arguments, **options))
+
+		thread = threading.Thread(target=look_up, daemon=True)
+		thread.start()
+		thread.join(DNS_TIMEOUT_SECONDS)
+		return list(answers)
 
 
 def read_metadata(path: str, headers: dict, method: str = "GET") -> str:
@@ -38,12 +86,22 @@ def read_metadata(path: str, headers: dict, method: str = "GET") -> str:
 		return response.read().decode()
 
 
+def read_attribute(name: str) -> dict:
+	token = read_metadata("api/token", {"X-metadata-token-ttl-seconds": "21600"}, "PUT")
+	return json.loads(read_metadata(f"meta-data/attributes/{name}", {"X-metadata-token": token}))
+
+
 def credentials() -> tuple[str, str]:
 	"""The Central endpoint and token this VM was handed at boot."""
-	token = read_metadata("api/token", {"X-metadata-token-ttl-seconds": "21600"}, "PUT")
-	attributes = read_metadata("meta-data/attributes/pilot-central", {"X-metadata-token": token})
-	payload = json.loads(attributes)
+	payload = read_attribute("pilot-central")
 	return payload["central_endpoint"].rstrip("/"), payload["central_auth_token"]
+
+
+def use_central_addresses() -> None:
+	"""Let the calls to Central work before DNS does. An older VM has no addresses and uses only DNS."""
+	with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+		central = read_attribute("pilot-central-address")
+		CentralResolver(central["host"], central["ipv4"]).install()
 
 
 def call(method: str, http_method: str, domain: str):
@@ -77,10 +135,27 @@ def call_with_retry(method: str, http_method: str, domain: str):
 		time.sleep(RETRY_DELAY_SECONDS)
 
 
-def error_message(error: urllib.error.HTTPError) -> str:
-	"""The first user-facing message Frappe sent, without the traceback."""
+def read_error(error: urllib.error.HTTPError) -> dict:
+	"""The error Frappe sent, or an empty one when the reply is not from Frappe."""
 	try:
 		payload = json.loads(error.read())
+	except ValueError:
+		return {}
+	return payload if isinstance(payload, dict) else {}
+
+
+def exit_code(error: urllib.error.HTTPError, payload: dict) -> int:
+	"""A proxy that is not ready answers 417 like a reserved name, so its exception name tells them apart."""
+	if error.code in (403, 409):
+		return REFUSED_EXIT_CODE
+	if error.code >= 500 or payload.get("exc_type") == "ProxyError":
+		return UNAVAILABLE_EXIT_CODE
+	return 1
+
+
+def error_message(error: urllib.error.HTTPError, payload: dict) -> str:
+	"""The first user-facing message Frappe sent, without the traceback."""
+	try:
 		messages = json.loads(payload.get("_server_messages") or "[]")
 		if messages:
 			return json.loads(messages[0]).get("message", "")
@@ -100,6 +175,9 @@ def route_policy(domain: str) -> dict:
 
 
 def run(arguments: argparse.Namespace) -> int:
+	if arguments.command in ("generate-dns-records", "register", "deregister"):
+		use_central_addresses()
+
 	if arguments.command == "generate-dns-records":
 		print(json.dumps(call("domain_records", "GET", arguments.domain) or {}))
 	elif arguments.command == "register":
@@ -133,10 +211,13 @@ def main() -> int:
 	try:
 		return run(arguments)
 	except urllib.error.HTTPError as error:
-		print(error_message(error) or f"Central returned HTTP {error.code}.", file=sys.stderr)
-		# Pilot reads 2 as a refusal.
-		return 2 if error.code in (403, 409) else 1
-	except (OSError, ValueError, KeyError) as error:
+		payload = read_error(error)
+		print(error_message(error, payload) or f"Central returned HTTP {error.code}.", file=sys.stderr)
+		return exit_code(error, payload)
+	except OSError as error:
+		print(f"Domain provider is not available: {error}", file=sys.stderr)
+		return UNAVAILABLE_EXIT_CODE
+	except (ValueError, KeyError) as error:
 		print(f"Domain provider is not available: {error}", file=sys.stderr)
 		return 1
 
