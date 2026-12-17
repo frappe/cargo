@@ -2,7 +2,6 @@
 # See license.txt
 
 import json
-import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,6 +10,15 @@ from cloudtoolkit.pipeline.doctype.pipeline.decorators import BoundFlow
 from cloudtoolkit.pipeline.doctype.pipeline.pipeline_builder import PipelineBuilder
 from cloudtoolkit.ssh.client import SSHClient, SSHResult
 from frappe.tests import IntegrationTestCase
+
+from cargo.object_storage.doctype.seaweedfs_cluster import seaweedfs_cluster
+from cargo.object_storage.seaweedfs_pyinfra import stages
+
+
+def render_unit(service) -> str:
+	return frappe.render_template(
+		f"cargo/{seaweedfs_cluster.CONF}/units/{service.service}.service", service.get_context(), is_path=True
+	)
 
 
 class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
@@ -315,30 +323,11 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "worker must run on at least 2 machines"):
 			self.cluster.save()
 
-	def test_installing_runs_the_install_script_with_the_pinned_version(self):
-		self.cluster.save()
-
-		with patch.object(SSHClient, "run") as run:
-			self.cluster.install_on_machine(self.hdd)
-
-		self.assertIn("linux_${arch}_large_disk.tar.gz", run.call_args.args[0])
-		self.assertEqual(run.call_args.kwargs["environment"], {"SEAWEEDFS_VERSION": "4.56"})
-
 	def test_a_version_that_is_not_a_release_number_is_refused(self):
 		self.cluster.seaweedfs_version = "4.56/../enterprise"
 
 		with self.assertRaisesRegex(frappe.ValidationError, "must be a release number"):
 			self.cluster.save()
-
-	def test_installing_downloads_only_from_the_open_source_releases(self):
-		self.cluster.save()
-
-		with patch.object(SSHClient, "run") as run:
-			self.cluster.install_on_machine(self.hdd)
-
-		script = run.call_args.args[0]
-		self.assertIn("https://github.com/seaweedfs/seaweedfs/releases/download/$SEAWEEDFS_VERSION/", script)
-		self.assertEqual(script.count("https://"), 1)
 
 	def test_adding_a_machine_records_a_generic_host(self):
 		self.cluster.save()
@@ -372,7 +361,7 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		for row in self.cluster.machines:
 			frappe.db.set_value("Machine", row.machine, "address", f"10.0.0.{row.idx}")
 		return {
-			(row.service, row.machine): self.cluster.render(f"units/{row.service}.service", row)
+			(row.service, row.machine): render_unit(row)
 			for row in self.cluster.services
 			if row.service != "mariadb"
 		}
@@ -433,18 +422,14 @@ WantedBy=multi-user.target""",
 			frappe.db.set_value("Machine", row.machine, "address", f"fd00::{row.idx}")
 		worker = next(row for row in self.cluster.services if row.service == "worker")
 
-		self.assertIn(
-			"-admin=[fd00::1]:23646", self.cluster.render(f"units/{worker.service}.service", worker)
-		)
+		self.assertIn("-admin=[fd00::1]:23646", render_unit(worker))
 
 	def test_a_volume_unit_uses_its_directories(self):
 		self.add_highly_available_layout()
 		volume = next(row for row in self.cluster.services if row.service == "volume")
 		volume.directory = "/mnt/hdd1,/mnt/hdd2"
 
-		self.assertIn(
-			"-dir=/mnt/hdd1,/mnt/hdd2 ", self.cluster.render(f"units/{volume.service}.service", volume)
-		)
+		self.assertIn("-dir=/mnt/hdd1,/mnt/hdd2 ", render_unit(volume))
 
 	def test_mariadb_has_no_unit_of_ours(self):
 		self.add_highly_available_layout()
@@ -468,38 +453,43 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 	add_service = IntegrationTestSeaweedFSCluster.add_service
 	add_highly_available_layout = IntegrationTestSeaweedFSCluster.add_highly_available_layout
 
-	def set_up(self, machine: str, *, states: dict[str, str] | None = None) -> list[tuple[str, dict]]:
-		"""Runs the whole setup of one machine against a fake host, where every unit comes up
-		unless `states` says otherwise; the scripts it was sent."""
+	def set_up(
+		self, machine: str, *, failed_units: tuple[str, ...] = (), weed_changed: bool = False
+	) -> dict[str, tuple]:
+		"""Runs the whole setup of one machine with pyinfra faked; each stage that ran, by name, with
+		the machine it ran on and its arguments. Every unit starts except `failed_units`."""
 		if not self.cluster.services:
 			self.add_highly_available_layout()
 			self.cluster.mariadb_host = "mariadb.internal"
 			self.cluster.save()
-		calls = []
+		ran = {}
 
-		def run(script, **kwargs):
-			calls.append((script, kwargs.get("environment") or {}))
-			units = [row.unit for row in self.cluster.get_machine_services(machine)]
-			report = "\n".join(f"{unit} {(states or {}).get(unit, 'active')}" for unit in units)
-			return SSHResult(output=report if "systemctl enable --now" in script else "", exit_code=0)
+		def run_stage(machine_doc, stage, *args):
+			ran[stage.__name__] = (machine_doc, *args)
+			if stage is stages.install_seaweedfs:
+				return SimpleNamespace(did_change=lambda: weed_changed)
+			if stage is stages.start_services:
+				return {
+					service.unit: SimpleNamespace(
+						did_succeed=lambda unit=service.unit: unit not in failed_units
+					)
+					for service in args[0]
+				}
 
-		with patch.object(SSHClient, "run", side_effect=run):
+		with (
+			patch.object(SSHClient, "run", return_value=SSHResult(output="", exit_code=0)),
+			patch(f"{seaweedfs_cluster.__name__}.run_stage", side_effect=run_stage),
+		):
 			self.cluster._set_up_machine(machine)
-		return calls
+		return ran
 
 	def files(self, machine: str) -> dict[str, tuple[str, str]]:
+		"""Every file the machine gets, by path: (mode, content)."""
 		return {
-			path: (mode, self.cluster.render(template, row))
-			for row in self.cluster.get_machine_services(machine)
-			for path, template, mode in row.templates
+			path: (mode, frappe.render_template(template, service.get_context(), is_path=True))
+			for service in self.cluster.get_machine_services(machine)
+			for path, template, mode in service.templates
 		}
-
-	def scripts(self, calls) -> list[str]:
-		return [script for script, _environment in calls]
-
-	def configure_script(self, calls) -> str:
-		[script] = [script for script in self.scripts(calls) if "systemctl enable --now" in script]
-		return script
 
 	def test_an_ssd_machine_gets_its_units_and_their_config(self):
 		self.set_up(self.ssd)
@@ -519,53 +509,61 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			},
 		)
 
-	def test_an_hdd_machine_gets_only_its_own_services(self):
-		self.set_up(self.hdd)
+	def test_each_stage_runs_on_the_machine_in_order(self):
+		ran = self.set_up(self.ssd)
 
+		self.assertEqual(list(ran), ["install_seaweedfs", "set_up_mariadb", "start_services"])
+		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
+		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
+
+	def test_an_hdd_machine_skips_mariadb(self):
+		ran = self.set_up(self.hdd)
+
+		self.assertEqual(list(ran), ["install_seaweedfs", "start_services"])
+		_machine_doc, services, _weed_changed = ran["start_services"]
 		self.assertEqual(
-			set(self.files(self.hdd)),
+			[service.unit for service in services],
+			["seaweedfs-master.service", "seaweedfs-volume.service", "seaweedfs-worker.service"],
+		)
+
+	def test_a_new_weed_restarts_the_services(self):
+		self.assertTrue(self.set_up(self.hdd, weed_changed=True)["start_services"][-1])
+		self.assertFalse(self.set_up(self.hdd, weed_changed=False)["start_services"][-1])
+
+	def test_units_that_did_not_start_fail_the_setup(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Could not start seaweedfs-worker.service on"):
+			self.set_up(self.hdd, failed_units=("seaweedfs-worker.service",))
+
+	def test_what_started_is_recorded_on_each_service(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.set_up(self.hdd, failed_units=("seaweedfs-worker.service",))
+
+		statuses = {
+			row.service: row.status for row in self.cluster.reload().services if row.machine == self.hdd
+		}
+		self.assertEqual(statuses, {"master": "Active", "volume": "Active", "worker": "Failed"})
+
+	def test_the_data_directories_belong_to_each_service(self):
+		self.add_highly_available_layout()
+
+		directories = {row.service: row.directories for row in self.cluster.get_machine_services(self.hdd)}
+		self.assertEqual(
+			directories,
 			{
-				"/etc/systemd/system/seaweedfs-master.service",
-				"/etc/systemd/system/seaweedfs-volume.service",
-				"/etc/systemd/system/seaweedfs-worker.service",
+				"master": ["/var/lib/seaweedfs/master"],
+				"volume": ["/var/lib/seaweedfs/volume"],
+				"worker": ["/var/lib/seaweedfs/worker"],
 			},
 		)
 
-	def test_one_script_places_every_file_and_starts_every_unit(self):
-		script = self.configure_script(self.set_up(self.ssd))
+	def test_mariadb_keeps_its_own_data_and_unit(self):
+		self.add_highly_available_layout()
 
-		self.assertEqual(script.count("\nwrite "), 9)
-		self.assertIn(
-			"systemctl enable --now seaweedfs-master.service seaweedfs-filer.service seaweedfs-s3.service"
-			" mariadb.service seaweedfs-admin.service",
-			script,
-		)
-
-	def test_units_that_did_not_come_up_fail_the_setup(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "Could not start seaweedfs-worker.service on"):
-			self.set_up(self.hdd, states={"seaweedfs-worker.service": "failed"})
-
-	def test_the_database_exists_before_the_filer_starts(self):
-		scripts = self.scripts(self.set_up(self.ssd))
-
-		self.assertEqual(scripts[0], "true")
-		self.assertIn("linux_${arch}_large_disk.tar.gz", scripts[1])
-		self.assertIn("apt-get install -y -q mariadb-server", scripts[2])
-		self.assertIn("CREATE DATABASE IF NOT EXISTS seaweedfs", scripts[3])
-		self.assertIn("systemctl enable --now", scripts[4])
-
-	def test_an_hdd_machine_does_not_get_mariadb(self):
-		scripts = self.scripts(self.set_up(self.hdd))
-
-		self.assertFalse(any("mariadb" in script for script in scripts))
-
-	def test_the_data_directories_belong_to_seaweedfs(self):
-		script = self.configure_script(self.set_up(self.hdd))
-
-		self.assertIn(
-			"install -d -o seaweedfs -g seaweedfs -m 750 /var/lib/seaweedfs/master /var/lib/seaweedfs/volume"
-			" /var/lib/seaweedfs/worker",
-			script,
+		mariadb = next(row for row in self.cluster.services if row.service == "mariadb")
+		self.assertEqual(mariadb.directories, [])
+		self.assertEqual(
+			[path for path, _template, _mode in mariadb.templates],
+			["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"],
 		)
 
 	def test_the_filer_uses_mariadb_with_an_upsert_mariadb_parses(self):
@@ -641,73 +639,34 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		primary = self.set_up(self.ssd)
 		replica = self.set_up(self.ssds[1])
 
-		self.assertEqual(
-			next(environment for script, environment in primary if "CREATE DATABASE" in script),
-			{"MARIADB_PASSWORD": self.cluster.get_password("mariadb_password")},
-		)
-		self.assertFalse(any("CREATE DATABASE" in script for script in self.scripts(replica)))
-
-	def test_what_came_up_is_recorded_on_each_service(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.set_up(self.hdd, states={"seaweedfs-worker.service": "failed"})
-
-		statuses = {
-			row.service: row.status for row in self.cluster.reload().services if row.machine == self.hdd
-		}
-		self.assertEqual(statuses, {"master": "Active", "volume": "Active", "worker": "Failed"})
+		self.assertEqual(primary["set_up_mariadb"][1:], (self.cluster.get_password("mariadb_password"),))
+		self.assertEqual(replica["set_up_mariadb"][1:], (None,))
 
 	def test_a_filer_needs_the_mariadb_host(self):
 		self.add_highly_available_layout()
 		self.cluster.save()
 
-		with patch.object(SSHClient, "run", return_value=SSHResult(output="", exit_code=0)):
+		with patch(f"{seaweedfs_cluster.__name__}.run_stage"), patch.object(SSHClient, "run"):
 			with self.assertRaisesRegex(frappe.ValidationError, "MariaDB Host"):
 				self.cluster._set_up_machine(self.ssd)
+
+	def test_a_service_sees_only_the_secrets_it_uses(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_host = "mariadb.internal"
+		secrets = {"mariadb_password", "s3_secret_key", "admin_password"}
+
+		seen = {row.service: secrets & set(row.get_context()) for row in self.cluster.services}
+
+		self.assertEqual(seen["filer"], {"mariadb_password"})
+		self.assertEqual(seen["s3"], {"s3_secret_key"})
+		self.assertEqual(seen["admin"], {"admin_password"})
+		for service in ("master", "volume", "worker", "mariadb"):
+			self.assertEqual(seen[service], set(), service)
 
 	def test_a_new_cluster_has_its_secrets(self):
 		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
 			self.assertEqual(len(self.cluster.get_password(fieldname)), 32)
 		self.assertEqual(len(self.cluster.s3_access_key), 20)
-
-	def run_configure_script(self, *, files_differ: bool) -> str:
-		"""The machine's real configure script, with install, cmp and systemctl faked to echo."""
-		script = self.configure_script(self.set_up(self.hdd))
-		fakes = f"""
-			install() {{ :; }}
-			cmp() {{ return {0 if not files_differ else 1}; }}
-			systemctl() {{
-				if [ "$1" = is-active ]; then
-					[ "$2" = seaweedfs-worker.service ] && echo failed && return 3
-					echo active
-				else
-					echo "systemctl $*"
-				fi
-			}}
-		"""
-		return subprocess.run(
-			["bash", "-c", fakes + script], capture_output=True, text=True, check=True
-		).stdout
-
-	def test_units_whose_files_changed_restart(self):
-		output = self.run_configure_script(files_differ=True)
-
-		for unit in self.hdd_units:
-			self.assertIn(f"systemctl restart {unit}", output)
-
-	def test_a_rerun_with_nothing_changed_restarts_nothing(self):
-		output = self.run_configure_script(files_differ=False)
-
-		self.assertIn("systemctl enable --now", output)
-		self.assertNotIn("systemctl restart", output)
-
-	def test_the_script_reports_every_unit_even_when_one_fails(self):
-		output = self.run_configure_script(files_differ=False)
-
-		self.assertIn("seaweedfs-master.service active\n", output)
-		self.assertIn("seaweedfs-volume.service active\n", output)
-		self.assertIn("seaweedfs-worker.service failed\n", output)
-
-	hdd_units = ("seaweedfs-master.service", "seaweedfs-volume.service", "seaweedfs-worker.service")
 
 
 class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):

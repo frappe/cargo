@@ -1,24 +1,21 @@
 # Copyright (c) 2026, Aradhya-Tripathi and contributors
 # For license information, please see license.txt
 
-import base64
 import math
 import re
-import shlex
-import zlib
 from typing import TYPE_CHECKING
 
 import frappe
 from cloudtoolkit.pipeline.doctype.pipeline.decorators import flow, task
 from cloudtoolkit.pipeline.doctype.pipeline.pipeline_builder import PipelineBuilder
-from cloudtoolkit.ssh.client import read_script
 from frappe import _
 from frappe.utils import cint, flt
 
 from cargo.atlas_client import host_port
+from cargo.object_storage.seaweedfs_pyinfra import stages
+from cargo.object_storage.seaweedfs_pyinfra.host import run_stage
 
 if TYPE_CHECKING:
-	from cargo.cargo.doctype.machine.machine import Machine
 	from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
 		SeaweedFSClusterService,
 	)
@@ -47,7 +44,7 @@ MINIMUM_MAINTENANCE_INTERVAL_MINUTES = 5
 
 # The SeaweedFS scripts and templates, relative to the cargo app.
 CONF = "object_storage/conf/seaweedfs"
-INSTALL_TIMEOUT_SECONDS = 10 * 60
+STAGE_TIMEOUT_SECONDS = 20 * 60
 # Adding a machine starts its setup at once; this is how long it waits for the key to be added.
 SSH_WAIT_SECONDS = 24 * 60 * 60
 
@@ -168,10 +165,9 @@ class SeaweedFSCluster(PipelineBuilder):
 	@flow
 	def _set_up_machine(self, machine: str) -> None:
 		self.wait_for_ssh(machine)
-		self.install_on_machine(machine)
-		self.install_mariadb(machine)
-		self.create_mariadb_database(machine)
-		self.configure_machine(machine)
+		weed_changed = self.install_seaweedfs(machine)
+		self.set_up_mariadb(machine)
+		self.start_services(machine, weed_changed)
 
 	@task
 	def wait_for_ssh(self, machine: str) -> None:
@@ -181,33 +177,6 @@ class SeaweedFSCluster(PipelineBuilder):
 		except Exception:
 			self.wait(_("Waiting for {0} to accept Cargo's SSH key.").format(machine), for_=SSH_WAIT_SECONDS)
 
-	@task(queue="long", timeout=INSTALL_TIMEOUT_SECONDS)
-	def install_on_machine(self, machine: str) -> None:
-		"""Idempotent: a machine already on this release downloads nothing."""
-		frappe.get_doc("Machine", machine).ssh_client.run(
-			read_script("cargo", CONF, "install.sh"),
-			environment={"SEAWEEDFS_VERSION": self.seaweedfs_version},
-			timeout_seconds=INSTALL_TIMEOUT_SECONDS,
-		)
-
-	@task(queue="long", timeout=INSTALL_TIMEOUT_SECONDS)
-	def install_mariadb(self, machine: str) -> None:
-		"""From the distribution's packages; a machine that already has it is left alone."""
-		if self.has_service(machine, "mariadb"):
-			frappe.get_doc("Machine", machine).ssh_client.run(
-				read_script("cargo", CONF, "install_mariadb.sh"), timeout_seconds=INSTALL_TIMEOUT_SECONDS
-			)
-
-	@task
-	def create_mariadb_database(self, machine: str) -> None:
-		"""The filers' database and user, on the primary only: replication brings them to the
-		replica, and creating them there too would leave it transactions the primary never had."""
-		if machine == self.mariadb_primary:
-			frappe.get_doc("Machine", machine).ssh_client.run(
-				read_script("cargo", CONF, "create_database.sh"),
-				environment={"MARIADB_PASSWORD": self.get_password("mariadb_password")},
-			)
-
 	@property
 	def mariadb_primary(self) -> str | None:
 		"""The first MariaDB machine, until failover makes the primary Cargo's to choose."""
@@ -216,62 +185,40 @@ class SeaweedFSCluster(PipelineBuilder):
 	def has_service(self, machine: str, service: str) -> bool:
 		return any(row.machine == machine and row.service == service for row in self.services)
 
-	@task(queue="long")
-	def configure_machine(self, machine: str) -> None:
-		"""Places every unit and config file of this machine's services and starts them, in one
-		SSH call; records how each unit came up and fails on any that did not."""
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def install_seaweedfs(self, machine: str) -> bool:
+		"""Whether `weed` changed, so the services restart onto it."""
+		link = run_stage(frappe.get_doc("Machine", machine), stages.install_seaweedfs, self.seaweedfs_version)
+		return link.did_change()
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def set_up_mariadb(self, machine: str) -> None:
+		if not self.has_service(machine, "mariadb"):
+			return
+
+		password = self.get_password("mariadb_password") if machine == self.mariadb_primary else None
+		run_stage(frappe.get_doc("Machine", machine), stages.set_up_mariadb, password)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def start_services(self, machine: str, weed_changed: bool) -> None:
+		"""Records whether each unit started and fails on any that did not."""
 		if self.has_service(machine, "filer") and not self.mariadb_host:
 			frappe.throw(_("Set the MariaDB Host before setting up a filer."))
 
-		service_units_on_machine = self.get_machine_services(machine)
-		unit_states = self.write_services_on_machine(service_units_on_machine, machine)
+		services = self.get_machine_services(machine)
+		started = run_stage(frappe.get_doc("Machine", machine), stages.start_services, services, weed_changed)
 
-		statuses = {"active": "Active", "inactive": "Inactive", "failed": "Failed"}
-		for service in service_units_on_machine:
-			status = statuses.get(unit_states.get(service.unit), "Unknown")
-			frappe.db.set_value(service.doctype, service.name, "status", status)
+		failed_units = []
+		for service in services:
+			has_started = started[service.unit].did_succeed()
+			frappe.db.set_value(
+				service.doctype, service.name, "status", "Active" if has_started else "Failed"
+			)
+			if not has_started:
+				failed_units.append(service.unit)
 
-		failed_units = [
-			service.unit for service in service_units_on_machine if unit_states.get(service.unit) != "active"
-		]
 		if failed_units:
 			frappe.throw(_("Could not start {0} on {1}.").format(", ".join(failed_units), machine))
-
-	def write_services_on_machine(
-		self, services: list["SeaweedFSClusterService"], machine: str
-	) -> dict[str, str]:
-		"""Runs configure.sh with every file of these services; the state each unit reached."""
-		machine: Machine = frappe.get_doc("Machine", machine)
-		files = []
-		for service in services:
-			for path, template, mode in service.templates:
-				content = self.render(template, service)
-				files.append(
-					{
-						"path": shlex.quote(path),
-						"mode": mode,
-						"unit": shlex.quote(service.unit),
-						"content": base64.b64encode(content.encode()).decode(),
-					}
-				)
-
-		directories = []
-		for service in services:
-			directories.extend(service.directories)
-
-		script = frappe.render_template(
-			f"cargo/{CONF}/configure.sh",
-			{
-				"directories": shlex.join(directories),
-				"files": files,
-				"units": shlex.join(service.unit for service in services),
-			},
-			is_path=True,
-		)
-		output = machine.ssh_client.run(script).output
-		units = {service.unit for service in services}
-		lines = (line.strip().partition(" ") for line in output.splitlines())
-		return {unit: state for unit, _, state in lines if unit in units}
 
 	def get_machine_services(self, machine: str) -> list["SeaweedFSClusterService"]:
 		services = []
@@ -281,48 +228,18 @@ class SeaweedFSCluster(PipelineBuilder):
 
 		return services
 
-	def render(self, template: str, row: "SeaweedFSClusterService") -> str:
-		return frappe.render_template(f"cargo/{CONF}/{template}", self.get_service_context(row), is_path=True)
-
-	def get_service_context(self, row: "SeaweedFSClusterService") -> dict:
-		"""Everything a service's unit and config templates may name."""
+	def get_endpoints(self, service: str) -> str:
+		"""host:port of every row running the service, comma separated."""
+		rows = [row for row in self.services if row.service == service]
 		addresses = dict(
 			frappe.get_all(
 				"Machine",
-				filters={"name": ("in", [machine.machine for machine in self.machines])},
+				filters={"name": ("in", [row.machine for row in rows])},
 				fields=["name", "address"],
 				as_list=True,
 			)
 		)
-
-		def endpoints(service: str) -> str:
-			return ",".join(
-				host_port(addresses[other.machine], other.port)
-				for other in self.services
-				if other.service == service
-			)
-
-		return {
-			"service": row.service,
-			"weed": "/usr/local/bin/weed",
-			"address": addresses[row.machine],
-			"port": row.port,
-			"directory": ",".join(row.directories),
-			"disk_type": next(
-				machine.disk_type for machine in self.machines if machine.machine == row.machine
-			),
-			"masters": endpoints("master"),
-			"filers": endpoints("filer"),
-			"admin": endpoints("admin"),
-			"hdd_replication": self.hdd_replication,
-			"mariadb_host": self.mariadb_host,
-			"mariadb_password": self.get_password("mariadb_password", raise_exception=False),
-			# Stable per machine and unique within the cluster, as replication needs; never 0.
-			"server_id": zlib.crc32(row.machine.encode()) % 4294967295 + 1,
-			"s3_access_key": self.s3_access_key,
-			"s3_secret_key": self.get_password("s3_secret_key", raise_exception=False),
-			"admin_password": self.get_password("admin_password", raise_exception=False),
-		}
+		return ",".join(host_port(addresses[row.machine], row.port) for row in rows)
 
 	@property
 	def admin_script(self) -> str:

@@ -1,18 +1,27 @@
 # Copyright (c) 2026, Aradhya-Tripathi and contributors
 # For license information, please see license.txt
 
+import zlib
+from typing import TYPE_CHECKING
+
+import frappe
 from frappe.model.document import Document
+
+from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import CONF
+
+if TYPE_CHECKING:
+	from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import SeaweedFSCluster
 
 # Config files each service needs besides its unit: (path, template, mode). Files holding a
 # secret are readable by the seaweedfs group only.
 CONFIG_FILES = {
-	"filer": [("/etc/seaweedfs/filer.toml", "filer.toml", "640")],
-	"s3": [("/etc/seaweedfs/s3.json", "s3.json", "640")],
+	"filer": [("/etc/seaweedfs/filer.toml", f"cargo/{CONF}/filer.toml", "640")],
+	"s3": [("/etc/seaweedfs/s3.json", f"cargo/{CONF}/s3.json", "640")],
 	"admin": [
-		("/etc/seaweedfs/admin.toml", "admin.toml", "640"),
-		("/etc/seaweedfs/admin.env", "admin.env", "640"),
+		("/etc/seaweedfs/admin.toml", f"cargo/{CONF}/admin.toml", "640"),
+		("/etc/seaweedfs/admin.env", f"cargo/{CONF}/admin.env", "640"),
 	],
-	"mariadb": [("/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", "mariadb.cnf", "644")],
+	"mariadb": [("/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", f"cargo/{CONF}/mariadb.cnf", "644")],
 }
 
 
@@ -44,8 +53,11 @@ class SeaweedFSClusterService(Document):
 		ships one, then its config files."""
 		templates = []
 		if self.service != "mariadb":
-			templates.append((f"/etc/systemd/system/{self.unit}", f"units/{self.service}.service", "644"))
-
+			# Mariadb DB unit is managed by mariadb itself
+			templates.append(
+				(f"/etc/systemd/system/{self.unit}", f"cargo/{CONF}/units/{self.service}.service", "644")
+			)
+		# The reamining config files that need to go with this service
 		templates.extend(CONFIG_FILES.get(self.service, []))
 		return templates
 
@@ -59,3 +71,41 @@ class SeaweedFSClusterService(Document):
 			return self.directory.split(",")
 
 		return [f"/var/lib/seaweedfs/{self.service}"]
+
+	def get_context(self) -> dict:
+		"""What this service's unit and config files name, and nothing more: a service only sees
+		the secrets it uses."""
+		cluster: SeaweedFSCluster = self.parent_doc
+		context = {
+			"service": self.service,
+			"weed": "/usr/local/bin/weed",
+			"address": frappe.db.get_value("Machine", self.machine, "address"),
+			"port": self.port,
+			"directory": ",".join(self.directories),
+		}
+		match self.service:
+			case "master":
+				context["masters"] = cluster.get_endpoints("master")
+				context["hdd_replication"] = cluster.hdd_replication
+			case "volume":
+				context["masters"] = cluster.get_endpoints("master")
+				context["disk_type"] = next(
+					machine.disk_type for machine in cluster.machines if machine.machine == self.machine
+				)
+			case "filer":
+				context["masters"] = cluster.get_endpoints("master")
+				context["mariadb_host"] = cluster.mariadb_host
+				context["mariadb_password"] = cluster.get_password("mariadb_password")
+			case "s3":
+				context["filers"] = cluster.get_endpoints("filer")
+				context["s3_access_key"] = cluster.s3_access_key
+				context["s3_secret_key"] = cluster.get_password("s3_secret_key")
+			case "admin":
+				context["masters"] = cluster.get_endpoints("master")
+				context["admin_password"] = cluster.get_password("admin_password")
+			case "worker":
+				context["admin"] = cluster.get_endpoints("admin")
+			case "mariadb":
+				# Stable per machine and unique within the cluster, as replication needs; never 0.
+				context["server_id"] = zlib.crc32(self.machine.encode()) % 4294967295 + 1
+		return context

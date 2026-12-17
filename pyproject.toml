@@ -10,6 +10,7 @@ dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
     "boto3~=1.35",  # S3 uploads: Garage's admin API moves no object bytes.
+    "pyinfra~=3.11",  # Sets up SeaweedFS machines;
     "datum @ git+https://github.com/frappe/datum@main",
     "atlas-client @ git+https://github.com/frappe/atlas.git@75107bbb39d88fb85387dd7898104fa00497e64c#subdirectory=clients/atlas-client",
 ]
