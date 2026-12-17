@@ -7,16 +7,30 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint, flt
 
 REPLICATION_PATTERN = re.compile(r"^\d{3}$")
 
 # Fewest machines each service must run on so an Active cluster survives losing one.
 # Masters elect a leader over Raft, which needs three.
-MINIMUM_MACHINES_PER_SERVICE = {"master": 3, "filer": 2, "s3": 2, "mariadb": 2, "volume": 2}
+# One admin schedules maintenance; workers run it, so losing one worker only slows it down.
+MINIMUM_MACHINES_PER_SERVICE = {
+	"master": 3,
+	"filer": 2,
+	"s3": 2,
+	"mariadb": 2,
+	"volume": 2,
+	"admin": 1,
+	"worker": 2,
+}
 
 # Erasure coding splits a volume into 10 data and 4 parity shards and can rebuild from any 10.
 ERASURE_CODING_SHARDS = 14
 ERASURE_CODING_PARITY_SHARDS = 4
+
+MINIMUM_MAINTENANCE_INTERVAL_MINUTES = 5
+
+ADMIN_SCRIPT_TEMPLATE = "cargo/object_storage/conf/seaweedfs/admin_script.weed"
 
 
 class SeaweedFSCluster(Document):
@@ -37,9 +51,15 @@ class SeaweedFSCluster(Document):
 			SeaweedFSClusterService,
 		)
 
+		encode_full_percent: DF.Percent
+		encode_quiet_for: DF.Duration | None
 		hdd_erasure_coding: DF.Check
 		hdd_replication: DF.Data
 		machines: DF.Table[SeaweedFSClusterMachine]
+		maintenance_interval_minutes: DF.Int
+		move_full_percent: DF.Percent
+		move_quiet_for: DF.Duration | None
+		move_to_hdd: DF.Check
 		services: DF.Table[SeaweedFSClusterService]
 		ssd_replication: DF.Data
 		status: DF.Literal["Draft", "Active", "Broken"]
@@ -49,8 +69,58 @@ class SeaweedFSCluster(Document):
 		self.validate_replication()
 		self.validate_machines()
 		self.validate_services()
+		self.validate_admin()
 		self.validate_high_availability()
 		self.validate_volume_placement()
+		self.validate_maintenance()
+
+	@property
+	def admin_script(self) -> str:
+		"""The admin server's maintenance script, rendered from the cluster's knobs."""
+		return frappe.render_template(
+			ADMIN_SCRIPT_TEMPLATE,
+			{
+				"move_to_hdd": self.move_to_hdd,
+				"move_full_percent": f"{flt(self.move_full_percent):g}",
+				"move_quiet_for": cint(self.move_quiet_for),
+				"hdd_erasure_coding": self.hdd_erasure_coding,
+				"encode_full_percent": f"{flt(self.encode_full_percent):g}",
+				"encode_quiet_for": cint(self.encode_quiet_for),
+			},
+			is_path=True,
+		)
+
+	def validate_maintenance(self) -> None:
+		if cint(self.maintenance_interval_minutes) < MINIMUM_MAINTENANCE_INTERVAL_MINUTES:
+			frappe.throw(
+				_("{0} must be at least {1}.").format(
+					self.meta.get_label("maintenance_interval_minutes"), MINIMUM_MAINTENANCE_INTERVAL_MINUTES
+				)
+			)
+
+		knobs = []
+		if self.move_to_hdd:
+			knobs.append(("move_full_percent", "move_quiet_for"))
+		if self.hdd_erasure_coding:
+			knobs.append(("encode_full_percent", "encode_quiet_for"))
+
+		for full_percent, quiet_for in knobs:
+			if not 0 < flt(self.get(full_percent)) <= 100:
+				frappe.throw(_("{0} must be between 1 and 100.").format(self.meta.get_label(full_percent)))
+
+			if flt(self.get(quiet_for)) <= 0:
+				frappe.throw(_("{0} must be longer than zero.").format(self.meta.get_label(quiet_for)))
+
+	def validate_admin(self) -> None:
+		"""One admin schedules maintenance for every master, so a second would run each job twice."""
+		admins = [row for row in self.services if row.service == "admin"]
+		if len(admins) > 1:
+			frappe.throw(_("A cluster runs one admin, found {0}.").format(len(admins)))
+
+		ssd_machines = {row.machine for row in self.machines if row.disk_type == "ssd"}
+		for row in admins:
+			if row.machine not in ssd_machines:
+				frappe.throw(_("Row {0}: the admin must run on an ssd machine.").format(row.idx))
 
 	def validate_high_availability(self) -> None:
 		"""An Active cluster runs every service on enough machines to lose one."""

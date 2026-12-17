@@ -90,9 +90,12 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 			self.add_service(machine, "filer", "seaweedfs-filer.service", 8888)
 			self.add_service(machine, "s3", "seaweedfs-s3.service", 8333)
 			self.add_service(machine, "mariadb", "mariadb.service", 3306)
+		self.add_service(self.ssd, "admin", "seaweedfs-admin.service", 23646)
 		self.add_service(self.hdd, "master", "seaweedfs-master.service", 9333)
 		for machine in self.hdds:
 			self.add_service(machine, "volume", "seaweedfs-volume.service", 8080)
+		for machine in self.hdds[:2]:
+			self.add_service(machine, "worker", "seaweedfs-worker.service")
 		self.ssds = [self.ssd, ssd]
 
 	def test_an_active_cluster_that_survives_losing_a_machine_saves(self):
@@ -201,4 +204,105 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.status = "Active"
 
 		with self.assertRaisesRegex(frappe.ValidationError, "mariadb must run on at least 2 machines"):
+			self.cluster.save()
+
+	def test_the_admin_script_erasure_codes_only_hdd_volumes_by_default(self):
+		self.assertEqual(
+			self.cluster.admin_script.splitlines(),
+			[
+				"ec.encode -collection=* -sourceDiskType=hdd -diskType=hdd -fullPercent=95 -quietFor=3600s",
+				"ec.rebuild -apply",
+				"volume.fix.replication -apply",
+				"volume.deleteEmpty -quietFor=24h -apply",
+				"s3.clean.uploads -timeAgo=24h",
+			],
+		)
+
+	def test_the_admin_script_moves_quiet_ssd_volumes_to_hdd_before_encoding(self):
+		self.cluster.move_to_hdd = 1
+		self.cluster.move_full_percent = 90
+		self.cluster.move_quiet_for = 2 * 24 * 3600
+
+		commands = self.cluster.admin_script.splitlines()
+
+		move = "volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent=90 -quietFor=172800s -apply"
+		self.assertEqual(commands[0], move)
+		self.assertTrue(commands[1].startswith("ec.encode"))
+
+	def test_the_admin_script_leaves_locking_and_worker_tasks_to_seaweedfs(self):
+		self.cluster.move_to_hdd = 1
+		commands = [line.split()[0] for line in self.cluster.admin_script.splitlines()]
+
+		for command in ("lock", "unlock", "volume.balance", "ec.balance", "volume.vacuum"):
+			self.assertNotIn(command, commands)
+
+	def test_the_admin_script_without_erasure_coding_only_repairs_replicas(self):
+		self.cluster.hdd_erasure_coding = 0
+
+		self.assertEqual(
+			self.cluster.admin_script.splitlines(),
+			[
+				"volume.fix.replication -apply",
+				"volume.deleteEmpty -quietFor=24h -apply",
+				"s3.clean.uploads -timeAgo=24h",
+			],
+		)
+
+	def test_an_active_cluster_without_an_admin_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.services = [row for row in self.cluster.services if row.service != "admin"]
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "admin must run on at least 1 machines"):
+			self.cluster.save()
+
+	def test_an_encode_threshold_above_100_percent_is_refused(self):
+		self.cluster.encode_full_percent = 120
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Encode When Full must be between 1 and 100"):
+			self.cluster.save()
+
+	def test_a_move_without_a_quiet_period_is_refused(self):
+		self.cluster.move_to_hdd = 1
+		self.cluster.move_quiet_for = 0
+
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Move After No Writes For must be longer than zero"
+		):
+			self.cluster.save()
+
+	def test_knobs_of_a_disabled_feature_are_not_checked(self):
+		self.cluster.move_to_hdd = 0
+		self.cluster.move_full_percent = 0
+
+		self.cluster.save()
+
+	def test_maintenance_more_often_than_every_five_minutes_is_refused(self):
+		self.cluster.maintenance_interval_minutes = 1
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must be at least 5"):
+			self.cluster.save()
+
+	def test_a_second_admin_is_refused(self):
+		ssd = self.add_machine("ssd")
+		self.add_service(self.ssd, "admin", "seaweedfs-admin.service", 23646)
+		self.add_service(ssd, "admin", "seaweedfs-admin.service", 23646)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "runs one admin, found 2"):
+			self.cluster.save()
+
+	def test_an_admin_on_an_hdd_machine_is_refused(self):
+		self.add_service(self.hdd, "admin", "seaweedfs-admin.service", 23646)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "admin must run on an ssd machine"):
+			self.cluster.save()
+
+	def test_an_active_cluster_with_one_worker_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.services = [
+			row for row in self.cluster.services if not (row.service == "worker" and row.machine == self.hdd)
+		]
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "worker must run on at least 2 machines"):
 			self.cluster.save()
