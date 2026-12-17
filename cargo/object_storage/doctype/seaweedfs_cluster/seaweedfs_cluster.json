@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "status",
+  "seaweedfs_version",
   "replication_section",
   "ssd_replication",
   "column_break_replication",
@@ -36,6 +37,14 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "Draft\nActive\nBroken",
+   "reqd": 1
+  },
+  {
+   "default": "4.56",
+   "description": "Release tag installed on every machine, from github.com/seaweedfs/seaweedfs/releases",
+   "fieldname": "seaweedfs_version",
+   "fieldtype": "Data",
+   "label": "SeaweedFS Version",
    "reqd": 1
   },
   {
@@ -171,7 +180,7 @@
    "link_fieldname": "reference_name"
   }
  ],
- "modified": "2026-12-17 20:00:00.000000",
+ "modified": "2026-12-17 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

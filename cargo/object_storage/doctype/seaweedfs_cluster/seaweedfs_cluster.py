@@ -3,11 +3,17 @@
 
 import math
 import re
+from typing import TYPE_CHECKING
 
 import frappe
+from cloudtoolkit.ssh.client import read_script
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
+
+if TYPE_CHECKING:
+	from cargo.cargo.doctype.machine.machine import Machine
+
 
 REPLICATION_PATTERN = re.compile(r"^\d{3}$")
 
@@ -30,7 +36,9 @@ ERASURE_CODING_PARITY_SHARDS = 4
 
 MINIMUM_MAINTENANCE_INTERVAL_MINUTES = 5
 
-ADMIN_SCRIPT_TEMPLATE = "cargo/object_storage/conf/seaweedfs/admin_script.weed"
+# The SeaweedFS scripts and templates, relative to the cargo app.
+CONF = "object_storage/conf/seaweedfs"
+INSTALL_TIMEOUT_SECONDS = 10 * 60
 
 
 class SeaweedFSCluster(Document):
@@ -60,12 +68,14 @@ class SeaweedFSCluster(Document):
 		move_full_percent: DF.Percent
 		move_quiet_for: DF.Duration | None
 		move_to_hdd: DF.Check
+		seaweedfs_version: DF.Data
 		services: DF.Table[SeaweedFSClusterService]
 		ssd_replication: DF.Data
 		status: DF.Literal["Draft", "Active", "Broken"]
 	# end: auto-generated types
 
 	def validate(self) -> None:
+		self.validate_version()
 		self.validate_replication()
 		self.validate_machines()
 		self.validate_services()
@@ -74,11 +84,26 @@ class SeaweedFSCluster(Document):
 		self.validate_volume_placement()
 		self.validate_maintenance()
 
+	@frappe.whitelist()
+	def install(self) -> None:
+		"""Install the SeaweedFS binary on every machine, in the background."""
+		frappe.enqueue_doc(self.doctype, self.name, "install_on_machines", queue="long")
+
+	def install_on_machines(self) -> None:
+		"""Idempotent: a machine already on this version only gets its user and directories checked."""
+		for row in self.machines:
+			machine: Machine = frappe.get_doc("Machine", row.machine)
+			machine.ssh_client.run(
+				read_script("cargo", CONF, "install.sh"),
+				environment={"SEAWEEDFS_VERSION": self.seaweedfs_version},
+				timeout_seconds=INSTALL_TIMEOUT_SECONDS,
+			)
+
 	@property
 	def admin_script(self) -> str:
 		"""The admin server's maintenance script, rendered from the cluster's knobs."""
 		return frappe.render_template(
-			ADMIN_SCRIPT_TEMPLATE,
+			f"cargo/{CONF}/admin_script.weed",
 			{
 				"move_to_hdd": self.move_to_hdd,
 				"move_full_percent": f"{flt(self.move_full_percent):g}",
@@ -186,6 +211,11 @@ class SeaweedFSCluster(Document):
 					minimum_erasure_coding_machines, len(volume_service_map["hdd"])
 				)
 			)
+
+	def validate_version(self) -> None:
+		"""A release tag of the open-source repository, such as 4.56; it becomes part of the download URL."""
+		if not re.fullmatch(r"\d+\.\d+", self.seaweedfs_version or ""):
+			frappe.throw(_("SeaweedFS Version must be a release number, like 4.56."))
 
 	def validate_replication(self) -> None:
 		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""
