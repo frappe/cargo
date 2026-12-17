@@ -2,7 +2,9 @@
 machine through `host.run_stage`, as its own pipeline task."""
 
 import io
+import json
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import frappe
 from pyinfra import host
@@ -10,12 +12,16 @@ from pyinfra.api.operation import OperationMeta
 from pyinfra.facts.server import Arch
 from pyinfra.operations import apt, files, mysql, server, systemd
 
+from cargo.atlas_client import host_port
+
 if TYPE_CHECKING:
 	from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
 		SeaweedFSClusterService,
 	)
 
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
+ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
 
 
 def install_seaweedfs(version: str) -> OperationMeta:
@@ -111,3 +117,47 @@ def start_services(services: list["SeaweedFSClusterService"], weed_changed: bool
 			_ignore_errors=True,
 		)
 	return started
+
+
+def configure_admin(admin: "SeaweedFSClusterService") -> OperationMeta:
+	"""Loads Cargo's maintenance script into the admin over its HTTP API, the only way in:
+	admin.toml has no admin_script section. Logs in as the login page does, reading the password
+	from a root-only file so it stays off the command line. The config replaces the job's whole
+	config, so it keeps the job enabled too."""
+	context = admin.get_context()
+	config = {
+		"adminRuntime": {"enabled": True},
+		"adminConfigValues": {
+			"script": {"stringValue": context["admin_script"]},
+			"run_interval_minutes": {"int64Value": str(context["maintenance_interval_minutes"])},
+		},
+	}
+	files.put(
+		name="Write the admin login",
+		src=io.StringIO(urlencode({"username": "admin", "password": context["admin_password"]})),
+		dest=ADMIN_LOGIN,
+		user="root",
+		group="root",
+		mode="600",
+	)
+	files.put(
+		name="Write the admin script config",
+		src=io.StringIO(json.dumps(config)),
+		dest=ADMIN_SCRIPT_CONFIG,
+		user="root",
+		group="root",
+		mode="600",
+	)
+
+	url = f"http://{host_port(context['address'], context['port'])}"
+	return server.shell(
+		name="Load the admin script",
+		commands=[
+			"jar=$(mktemp) && trap 'rm -f \"$jar\"' EXIT"
+			f' && token=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 3 -c "$jar" {url}/login'
+			' | grep -o \'name="csrf_token" value="[^"]*"\' | cut -d\'"\' -f4)'
+			f' && curl -fsS -b "$jar" -c "$jar" -o /dev/null -d @{ADMIN_LOGIN} -d "csrf_token=$token" {url}/login'
+			f' && curl -fsS -b "$jar" -o /dev/null -X PUT -H "Content-Type: application/json"'
+			f" --data-binary @{ADMIN_SCRIPT_CONFIG} {url}/api/plugin/job-types/admin_script/config"
+		],
+	)

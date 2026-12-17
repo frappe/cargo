@@ -103,6 +103,8 @@ class SeaweedFSClusterService(Document):
 			case "admin":
 				context["masters"] = cluster.get_endpoints("master")
 				context["admin_password"] = cluster.get_password("admin_password")
+				context["admin_script"] = cluster.admin_script
+				context["maintenance_interval_minutes"] = cluster.maintenance_interval_minutes
 			case "worker":
 				context["admin"] = cluster.get_endpoints("admin")
 			case "mariadb":
