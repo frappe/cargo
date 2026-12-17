@@ -11,6 +11,17 @@
   "column_break_replication",
   "hdd_replication",
   "hdd_erasure_coding",
+  "tiering_section",
+  "move_to_hdd",
+  "move_full_percent",
+  "column_break_tiering",
+  "move_quiet_for",
+  "erasure_coding_section",
+  "encode_full_percent",
+  "column_break_erasure_coding",
+  "encode_quiet_for",
+  "maintenance_section",
+  "maintenance_interval_minutes",
   "machines_section",
   "machines",
   "services_section",
@@ -59,6 +70,77 @@
    "label": "Erasure Code HDD Volumes"
   },
   {
+   "fieldname": "tiering_section",
+   "fieldtype": "Section Break",
+   "label": "Hot to Cold Tiering"
+  },
+  {
+   "default": "0",
+   "description": "Moves whole volumes, not single objects, once they are full and unwritten",
+   "fieldname": "move_to_hdd",
+   "fieldtype": "Check",
+   "label": "Move Quiet SSD Volumes to HDD"
+  },
+  {
+   "default": "95",
+   "depends_on": "move_to_hdd",
+   "fieldname": "move_full_percent",
+   "fieldtype": "Percent",
+   "label": "Move When Full",
+   "mandatory_depends_on": "move_to_hdd"
+  },
+  {
+   "fieldname": "column_break_tiering",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "86400",
+   "depends_on": "move_to_hdd",
+   "fieldname": "move_quiet_for",
+   "fieldtype": "Duration",
+   "label": "Move After No Writes For",
+   "mandatory_depends_on": "move_to_hdd"
+  },
+  {
+   "description": "10 data + 4 parity shards; ssd volumes are only ever replicated",
+   "fieldname": "erasure_coding_section",
+   "fieldtype": "Section Break",
+   "label": "HDD Erasure Coding"
+  },
+  {
+   "default": "95",
+   "depends_on": "hdd_erasure_coding",
+   "fieldname": "encode_full_percent",
+   "fieldtype": "Percent",
+   "label": "Encode When Full",
+   "mandatory_depends_on": "hdd_erasure_coding"
+  },
+  {
+   "fieldname": "column_break_erasure_coding",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "3600",
+   "depends_on": "hdd_erasure_coding",
+   "fieldname": "encode_quiet_for",
+   "fieldtype": "Duration",
+   "label": "Encode After No Writes For",
+   "mandatory_depends_on": "hdd_erasure_coding"
+  },
+  {
+   "fieldname": "maintenance_section",
+   "fieldtype": "Section Break",
+   "label": "Maintenance"
+  },
+  {
+   "default": "17",
+   "description": "How often the admin server runs the tiering, erasure coding and repair script",
+   "fieldname": "maintenance_interval_minutes",
+   "fieldtype": "Int",
+   "label": "Run Admin Script Every (Minutes)",
+   "reqd": 1
+  },
+  {
    "fieldname": "machines_section",
    "fieldtype": "Section Break",
    "label": "Machines"
@@ -89,7 +171,7 @@
    "link_fieldname": "reference_name"
   }
  ],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

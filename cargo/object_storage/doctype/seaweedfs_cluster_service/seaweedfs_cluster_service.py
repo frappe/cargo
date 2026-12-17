@@ -21,7 +21,7 @@ class SeaweedFSClusterService(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		port: DF.Int
-		service: DF.Literal["master", "filer", "s3", "volume", "mariadb"]
+		service: DF.Literal["master", "filer", "s3", "volume", "mariadb", "admin", "worker"]
 		status: DF.Literal["Unknown", "Active", "Inactive", "Failed"]
 		unit: DF.Data
 	# end: auto-generated types

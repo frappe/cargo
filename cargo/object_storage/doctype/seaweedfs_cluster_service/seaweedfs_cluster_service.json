@@ -26,7 +26,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Service",
-   "options": "master\nfiler\ns3\nvolume\nmariadb",
+   "options": "master\nfiler\ns3\nvolume\nmariadb\nadmin\nworker",
    "reqd": 1
   },
   {
@@ -62,7 +62,7 @@
  "grid_page_length": 50,
  "istable": 1,
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster Service",
