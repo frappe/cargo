@@ -107,10 +107,22 @@ class SeaweedFSCluster(PipelineBuilder):
 		self.validate_volume_placement()
 		self.validate_maintenance()
 
+	def before_insert(self) -> None:
+		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
+			if not self.get(fieldname):
+				self.set(fieldname, frappe.generate_hash(length=32))
+
+		if not self.s3_access_key:
+			self.s3_access_key = frappe.generate_hash(length=20).upper()
+
 	def get_default_services(self, disk_type: str) -> list[str]:
 		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. The first three
 		machines also run a master, the first ssd the admin, the first two hdd the workers."""
-		count = {service: sum(row.service == service for row in self.services) for service in SERVICE_PORTS}
+		count = {"master": 0, "admin": 0, "worker": 0}
+		for service in self.services:
+			if service.service in count:
+				count[service.service] += 1
+
 		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
 		if count["master"] < MINIMUM_MACHINES_PER_SERVICE["master"]:
 			services.append("master")
@@ -119,14 +131,6 @@ class SeaweedFSCluster(PipelineBuilder):
 		if disk_type == "hdd" and count["worker"] < MINIMUM_MACHINES_PER_SERVICE["worker"]:
 			services.append("worker")
 		return services
-
-	def before_insert(self) -> None:
-		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
-			if not self.get(fieldname):
-				self.set(fieldname, frappe.generate_hash(length=32))
-
-		if not self.s3_access_key:
-			self.s3_access_key = frappe.generate_hash(length=20).upper()
 
 	@frappe.whitelist()
 	def add_machine(
