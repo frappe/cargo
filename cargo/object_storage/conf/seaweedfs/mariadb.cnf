@@ -1,0 +1,11 @@
+{#-
+  Read after Debian's own settings. Both ssd machines keep a binlog, so either can be promoted
+  when the other fails; which one is primary is set when replication is, not here.
+-#}
+[mysqld]
+bind-address = {{ address }}
+server-id = {{ server_id }}
+log_bin = mariadb-bin
+binlog_format = ROW
+log_slave_updates = ON
+gtid_strict_mode = ON

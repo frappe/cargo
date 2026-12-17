@@ -1,0 +1,3 @@
+{% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
+{#- -max=0 sizes the volume count from free disk space; leveldb keeps the index off the heap. -#}
+{% block command %}volume -ip={{ address }} -port={{ port }} -dir={{ directory }} -disk={{ disk_type }} -master={{ masters }} -max=0 -index=leveldb{% endblock %}

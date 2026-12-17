@@ -1,0 +1,10 @@
+{#- The gateway's only identity: without one, s3 lets anyone in. -#}
+{
+  "identities": [
+    {
+      "name": "cargo",
+      "credentials": [{"accessKey": {{ s3_access_key | tojson }}, "secretKey": {{ s3_secret_key | tojson }}}],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
