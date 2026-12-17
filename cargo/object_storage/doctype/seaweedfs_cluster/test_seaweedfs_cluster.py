@@ -1,0 +1,188 @@
+# Copyright (c) 2026, Aradhya-Tripathi and Contributors
+# See license.txt
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+
+class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.cluster = frappe.get_doc({"doctype": "SeaweedFS Cluster"}).insert()
+		self.ssd = self.add_machine("ssd")
+		self.hdd = self.add_machine("hdd")
+
+	def add_machine(self, disk_type: str) -> str:
+		machine = frappe.get_doc(
+			{
+				"doctype": "Machine",
+				"provider": "Generic",
+				"reference_doctype": self.cluster.doctype,
+				"reference_name": self.cluster.name,
+				"role": disk_type,
+				"disk_size_gb": 2000,
+				"address": "10.0.0.1",
+			}
+		).insert()
+		self.cluster.append("machines", {"machine": machine.name, "disk_type": disk_type})
+		return machine.name
+
+	def add_service(self, machine: str, service: str, unit: str, port: int = 0):
+		self.cluster.append("services", {"machine": machine, "service": service, "unit": unit, "port": port})
+
+	def test_a_layout_of_ssd_and_hdd_services_saves(self):
+		self.add_service(self.ssd, "master", "seaweedfs-master.service", 9333)
+		self.add_service(self.ssd, "filer", "seaweedfs-filer.service", 8888)
+		self.add_service(self.ssd, "mariadb", "mariadb.service", 3306)
+		self.add_service(self.hdd, "volume", "seaweedfs-volume.service", 8080)
+		self.cluster.save()
+
+		services = {(row.machine, row.service) for row in self.cluster.reload().services}
+		self.assertEqual(
+			services,
+			{(self.ssd, "master"), (self.ssd, "filer"), (self.ssd, "mariadb"), (self.hdd, "volume")},
+		)
+		self.assertTrue(all(row.status == "Unknown" for row in self.cluster.services))
+
+	def test_replication_defaults_to_two_copies_with_hdd_erasure_coding(self):
+		self.assertEqual(self.cluster.ssd_replication, "001")
+		self.assertEqual(self.cluster.hdd_replication, "001")
+		self.assertTrue(self.cluster.hdd_erasure_coding)
+
+	def test_a_replication_that_is_not_three_digits_is_refused(self):
+		self.cluster.ssd_replication = "two"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "SSD Replication"):
+			self.cluster.save()
+
+	def test_a_machine_listed_twice_is_refused(self):
+		self.cluster.append("machines", {"machine": self.ssd, "disk_type": "ssd"})
+
+		with self.assertRaisesRegex(frappe.ValidationError, self.ssd):
+			self.cluster.save()
+
+	def test_a_service_on_a_machine_outside_the_cluster_is_refused(self):
+		outsider = self.add_machine("ssd")
+		self.cluster.machines.pop()
+		self.add_service(outsider, "master", "seaweedfs-master.service")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "not a machine of this cluster"):
+			self.cluster.save()
+
+	def test_the_same_unit_twice_on_one_machine_is_refused(self):
+		self.add_service(self.hdd, "volume", "seaweedfs-volume.service")
+		self.add_service(self.hdd, "volume", "seaweedfs-volume.service")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already listed"):
+			self.cluster.save()
+
+	def test_the_same_unit_on_two_machines_saves(self):
+		self.add_service(self.ssd, "s3", "seaweedfs-s3.service", 8333)
+		self.add_service(self.hdd, "s3", "seaweedfs-s3.service", 8333)
+
+		self.cluster.save()
+
+	def add_highly_available_layout(self):
+		ssd = self.add_machine("ssd")
+		self.hdds = [self.hdd] + [self.add_machine("hdd") for _ in range(3)]
+		for machine in (self.ssd, ssd):
+			self.add_service(machine, "master", "seaweedfs-master.service", 9333)
+			self.add_service(machine, "filer", "seaweedfs-filer.service", 8888)
+			self.add_service(machine, "s3", "seaweedfs-s3.service", 8333)
+			self.add_service(machine, "mariadb", "mariadb.service", 3306)
+		self.add_service(self.hdd, "master", "seaweedfs-master.service", 9333)
+		for machine in self.hdds:
+			self.add_service(machine, "volume", "seaweedfs-volume.service", 8080)
+		self.ssds = [self.ssd, ssd]
+
+	def test_an_active_cluster_that_survives_losing_a_machine_saves(self):
+		self.add_highly_available_layout()
+		self.cluster.status = "Active"
+
+		self.cluster.save()
+
+	def test_an_active_cluster_with_two_masters_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.services = [
+			row for row in self.cluster.services if not (row.machine == self.hdd and row.service == "master")
+		]
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "master must run on at least 3 machines"):
+			self.cluster.save()
+
+	def test_an_active_cluster_with_one_filer_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.services = [
+			row for row in self.cluster.services if not (row.machine == self.ssd and row.service == "filer")
+		]
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "filer must run on at least 2 machines"):
+			self.cluster.save()
+
+	def test_a_draft_cluster_can_be_built_one_service_at_a_time(self):
+		self.add_service(self.ssd, "master", "seaweedfs-master.service", 9333)
+
+		self.cluster.save()
+
+	def without_volume_on(self, machine: str) -> None:
+		self.cluster.services = [
+			row for row in self.cluster.services if not (row.machine == machine and row.service == "volume")
+		]
+
+	def test_erasure_coding_needs_four_hdd_volume_machines(self):
+		self.add_highly_available_layout()
+		self.without_volume_on(self.hdds[-1])
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 4 machines"):
+			self.cluster.save()
+
+	def test_three_hdd_volume_machines_save_without_erasure_coding(self):
+		self.add_highly_available_layout()
+		self.without_volume_on(self.hdds[-1])
+		self.cluster.hdd_erasure_coding = 0
+		self.cluster.status = "Active"
+
+		self.cluster.save()
+
+	def test_hdd_replication_needs_a_volume_machine_per_copy(self):
+		self.add_highly_available_layout()
+		self.cluster.hdd_erasure_coding = 0
+		self.cluster.hdd_replication = "004"
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 5 machines"):
+			self.cluster.save()
+
+	def test_ssd_replication_002_needs_three_ssd_volume_machines(self):
+		self.add_highly_available_layout()
+		for machine in self.ssds:
+			self.add_service(machine, "volume", "seaweedfs-volume.service", 8080)
+		self.cluster.ssd_replication = "002"
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "ssd volumes need at least 3 machines"):
+			self.cluster.save()
+
+	def test_ssd_replication_is_ignored_without_ssd_volumes(self):
+		self.add_highly_available_layout()
+		self.cluster.ssd_replication = "002"
+		self.cluster.status = "Active"
+
+		self.cluster.save()
+
+	def test_replication_across_racks_or_data_centres_is_refused(self):
+		self.cluster.hdd_replication = "010"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "only copy to other servers"):
+			self.cluster.save()
+
+	def test_erasure_coding_still_needs_a_volume_machine_per_copy(self):
+		self.add_highly_available_layout()
+		self.cluster.hdd_replication = "004"
+		self.cluster.status = "Active"
+
+		with self.assertRaisesRegex(frappe.ValidationError, "hdd volumes need at least 5 machines"):
+			self.cluster.save()
