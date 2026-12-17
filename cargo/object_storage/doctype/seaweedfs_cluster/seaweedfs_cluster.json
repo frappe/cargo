@@ -23,6 +23,13 @@
   "encode_quiet_for",
   "maintenance_section",
   "maintenance_interval_minutes",
+  "credentials_section",
+  "mariadb_host",
+  "mariadb_password",
+  "admin_password",
+  "column_break_credentials",
+  "s3_access_key",
+  "s3_secret_key",
   "machines_section",
   "machines",
   "services_section",
@@ -150,6 +157,46 @@
    "reqd": 1
   },
   {
+   "collapsible": 1,
+   "fieldname": "credentials_section",
+   "fieldtype": "Section Break",
+   "label": "Credentials"
+  },
+  {
+   "description": "The stable name that points at the MariaDB primary; filers follow it across a failover",
+   "fieldname": "mariadb_host",
+   "fieldtype": "Data",
+   "label": "MariaDB Host"
+  },
+  {
+   "description": "For the seaweedfs user on the seaweedfs database. Generated when the cluster is created",
+   "fieldname": "mariadb_password",
+   "fieldtype": "Password",
+   "label": "MariaDB Password"
+  },
+  {
+   "description": "For the admin UI's admin user. Generated when the cluster is created",
+   "fieldname": "admin_password",
+   "fieldtype": "Password",
+   "label": "Admin Password"
+  },
+  {
+   "fieldname": "column_break_credentials",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Cargo's own S3 identity. Generated when the cluster is created",
+   "fieldname": "s3_access_key",
+   "fieldtype": "Data",
+   "label": "S3 Access Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "s3_secret_key",
+   "fieldtype": "Password",
+   "label": "S3 Secret Key"
+  },
+  {
    "fieldname": "machines_section",
    "fieldtype": "Section Break",
    "label": "Machines"
@@ -178,9 +225,14 @@
    "group": "Machines",
    "link_doctype": "Machine",
    "link_fieldname": "reference_name"
+  },
+  {
+   "group": "Pipelines",
+   "link_doctype": "Pipeline",
+   "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-17 22:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

@@ -3,6 +3,18 @@
 
 from frappe.model.document import Document
 
+# Config files each service needs besides its unit: (path, template, mode). Files holding a
+# secret are readable by the seaweedfs group only.
+CONFIG_FILES = {
+	"filer": [("/etc/seaweedfs/filer.toml", "filer.toml", "640")],
+	"s3": [("/etc/seaweedfs/s3.json", "s3.json", "640")],
+	"admin": [
+		("/etc/seaweedfs/admin.toml", "admin.toml", "640"),
+		("/etc/seaweedfs/admin.env", "admin.env", "640"),
+	],
+	"mariadb": [("/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", "mariadb.cnf", "644")],
+}
+
 
 class SeaweedFSClusterService(Document):
 	"""One systemd unit of a SeaweedFS cluster and the machine it runs on."""
@@ -26,4 +38,24 @@ class SeaweedFSClusterService(Document):
 		unit: DF.Data
 	# end: auto-generated types
 
-	pass
+	@property
+	def templates(self) -> list[tuple[str, str, str]]:
+		"""(path, template, mode) of every file this service needs: its unit, unless its package
+		ships one, then its config files."""
+		templates = []
+		if self.service != "mariadb":
+			templates.append((f"/etc/systemd/system/{self.unit}", f"units/{self.service}.service", "644"))
+
+		templates.extend(CONFIG_FILES.get(self.service, []))
+		return templates
+
+	@property
+	def directories(self) -> list[str]:
+		"""Where this service keeps its data. MariaDB keeps its own, in /var/lib/mysql."""
+		if self.service == "mariadb":
+			return []
+
+		if self.directory:
+			return self.directory.split(",")
+
+		return [f"/var/lib/seaweedfs/{self.service}"]
