@@ -1,0 +1,3 @@
+{% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
+{#- The metadata store comes from /etc/seaweedfs/filer.toml, which the filer reads on start. -#}
+{% block command %}filer -ip={{ address }} -port={{ port }} -master={{ masters }}{% endblock %}

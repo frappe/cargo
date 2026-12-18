@@ -1,0 +1,260 @@
+{
+ "actions": [],
+ "autoname": "SWC-.####.",
+ "creation": "2026-12-17 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "seaweedfs_version",
+  "replication_section",
+  "ssd_replication",
+  "column_break_replication",
+  "hdd_replication",
+  "hdd_erasure_coding",
+  "tiering_section",
+  "move_to_hdd",
+  "move_full_percent",
+  "column_break_tiering",
+  "move_quiet_for",
+  "erasure_coding_section",
+  "encode_full_percent",
+  "column_break_erasure_coding",
+  "encode_quiet_for",
+  "maintenance_section",
+  "maintenance_interval_minutes",
+  "credentials_section",
+  "mariadb_host",
+  "mariadb_password",
+  "admin_password",
+  "column_break_credentials",
+  "s3_access_key",
+  "s3_secret_key",
+  "machines_section",
+  "machines",
+  "services_section",
+  "services"
+ ],
+ "fields": [
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nActive\nBroken",
+   "reqd": 1
+  },
+  {
+   "default": "4.56",
+   "description": "Release tag installed on every machine, from github.com/seaweedfs/seaweedfs/releases",
+   "fieldname": "seaweedfs_version",
+   "fieldtype": "Data",
+   "label": "SeaweedFS Version",
+   "reqd": 1
+  },
+  {
+   "fieldname": "replication_section",
+   "fieldtype": "Section Break",
+   "label": "Replication"
+  },
+  {
+   "default": "001",
+   "description": "SeaweedFS replication for ssd volumes; 001 keeps a second copy on another server",
+   "fieldname": "ssd_replication",
+   "fieldtype": "Data",
+   "label": "SSD Replication",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_replication",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "001",
+   "description": "Replication for hdd volumes until they are erasure coded",
+   "fieldname": "hdd_replication",
+   "fieldtype": "Data",
+   "label": "HDD Replication",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "hdd_erasure_coding",
+   "fieldtype": "Check",
+   "label": "Erasure Code HDD Volumes"
+  },
+  {
+   "fieldname": "tiering_section",
+   "fieldtype": "Section Break",
+   "label": "Hot to Cold Tiering"
+  },
+  {
+   "default": "0",
+   "description": "Moves whole volumes, not single objects, once they are full and unwritten",
+   "fieldname": "move_to_hdd",
+   "fieldtype": "Check",
+   "label": "Move Quiet SSD Volumes to HDD"
+  },
+  {
+   "default": "95",
+   "depends_on": "move_to_hdd",
+   "fieldname": "move_full_percent",
+   "fieldtype": "Percent",
+   "label": "Move When Full",
+   "mandatory_depends_on": "move_to_hdd"
+  },
+  {
+   "fieldname": "column_break_tiering",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "86400",
+   "depends_on": "move_to_hdd",
+   "fieldname": "move_quiet_for",
+   "fieldtype": "Duration",
+   "label": "Move After No Writes For",
+   "mandatory_depends_on": "move_to_hdd"
+  },
+  {
+   "description": "10 data + 4 parity shards; ssd volumes are only ever replicated",
+   "fieldname": "erasure_coding_section",
+   "fieldtype": "Section Break",
+   "label": "HDD Erasure Coding"
+  },
+  {
+   "default": "95",
+   "depends_on": "hdd_erasure_coding",
+   "fieldname": "encode_full_percent",
+   "fieldtype": "Percent",
+   "label": "Encode When Full",
+   "mandatory_depends_on": "hdd_erasure_coding"
+  },
+  {
+   "fieldname": "column_break_erasure_coding",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "3600",
+   "depends_on": "hdd_erasure_coding",
+   "fieldname": "encode_quiet_for",
+   "fieldtype": "Duration",
+   "label": "Encode After No Writes For",
+   "mandatory_depends_on": "hdd_erasure_coding"
+  },
+  {
+   "fieldname": "maintenance_section",
+   "fieldtype": "Section Break",
+   "label": "Maintenance"
+  },
+  {
+   "default": "17",
+   "description": "How often the admin server runs the tiering, erasure coding and repair script",
+   "fieldname": "maintenance_interval_minutes",
+   "fieldtype": "Int",
+   "label": "Run Admin Script Every (Minutes)",
+   "reqd": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "credentials_section",
+   "fieldtype": "Section Break",
+   "label": "Credentials"
+  },
+  {
+   "description": "The stable name that points at the MariaDB primary; filers follow it across a failover",
+   "fieldname": "mariadb_host",
+   "fieldtype": "Data",
+   "label": "MariaDB Host"
+  },
+  {
+   "description": "For the seaweedfs user on the seaweedfs database. Generated when the cluster is created",
+   "fieldname": "mariadb_password",
+   "fieldtype": "Password",
+   "label": "MariaDB Password"
+  },
+  {
+   "description": "For the admin UI's admin user. Generated when the cluster is created",
+   "fieldname": "admin_password",
+   "fieldtype": "Password",
+   "label": "Admin Password"
+  },
+  {
+   "fieldname": "column_break_credentials",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Cargo's own S3 identity. Generated when the cluster is created",
+   "fieldname": "s3_access_key",
+   "fieldtype": "Data",
+   "label": "S3 Access Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "s3_secret_key",
+   "fieldtype": "Password",
+   "label": "S3 Secret Key"
+  },
+  {
+   "fieldname": "machines_section",
+   "fieldtype": "Section Break",
+   "label": "Machines"
+  },
+  {
+   "fieldname": "machines",
+   "fieldtype": "Table",
+   "label": "Machines",
+   "options": "SeaweedFS Cluster Machine"
+  },
+  {
+   "fieldname": "services_section",
+   "fieldtype": "Section Break",
+   "label": "Services"
+  },
+  {
+   "fieldname": "services",
+   "fieldtype": "Table",
+   "label": "Services",
+   "options": "SeaweedFS Cluster Service"
+  }
+ ],
+ "grid_page_length": 50,
+ "links": [
+  {
+   "group": "Machines",
+   "link_doctype": "Machine",
+   "link_fieldname": "reference_name"
+  },
+  {
+   "group": "Pipelines",
+   "link_doctype": "Pipeline",
+   "link_fieldname": "linked_docname"
+  }
+ ],
+ "modified": "2026-12-18 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Object Storage",
+ "name": "SeaweedFS Cluster",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

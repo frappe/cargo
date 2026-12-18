@@ -1,0 +1,3 @@
+{% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
+{#- Every filer, so a gateway keeps serving while one is down; only the keys in s3.json get in. -#}
+{% block command %}s3 -ip.bind={{ address }} -port={{ port }} -filer={{ filers }} -config=/etc/seaweedfs/s3.json{% endblock %}

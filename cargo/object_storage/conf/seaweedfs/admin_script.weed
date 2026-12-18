@@ -1,0 +1,16 @@
+{#-
+  The weed shell script the admin server runs every maintenance interval, for work no worker
+  task covers. Workers balance volumes and EC shards and vacuum; their erasure_coding task stays
+  off because it cannot skip ssd volumes. The admin takes the lock, so no lock/unlock here.
+-#}
+{% if move_to_hdd -%}
+volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent={{ move_full_percent }} -quietFor={{ move_quiet_for }}s -apply
+{% endif -%}
+{% if hdd_erasure_coding -%}
+{# An empty -collection matches only the unnamed collection; every bucket is its own. -#}
+ec.encode -collection=* -sourceDiskType=hdd -diskType=hdd -fullPercent={{ encode_full_percent }} -quietFor={{ encode_quiet_for }}s
+ec.rebuild -apply
+{% endif -%}
+volume.fix.replication -apply
+volume.deleteEmpty -quietFor=24h -apply
+s3.clean.uploads -timeAgo=24h

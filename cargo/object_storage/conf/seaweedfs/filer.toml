@@ -1,0 +1,24 @@
+{#- The filer's metadata store: MariaDB through the stable name that follows the primary. -#}
+[mysql2]
+enabled = true
+createTable = """
+  CREATE TABLE IF NOT EXISTS `%s` (
+    `dirhash`   BIGINT NOT NULL,
+    `name`      VARCHAR(766) NOT NULL,
+    `directory` TEXT NOT NULL,
+    `meta`      LONGBLOB,
+    PRIMARY KEY (`dirhash`, `name`)
+  ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+"""
+hostname = {{ mariadb_host | tojson }}
+port = 3306
+username = "seaweedfs"
+password = {{ mariadb_password | tojson }}
+database = "seaweedfs"
+connection_max_idle = 50
+connection_max_open = 50
+connection_max_lifetime_seconds = 300
+interpolateParams = false
+enableUpsert = true
+{#- SeaweedFS's default upsert uses MySQL 8's `AS new` row alias, which MariaDB does not parse. #}
+upsertQuery = """INSERT INTO `%s` (`dirhash`,`name`,`directory`,`meta`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `meta` = VALUES(`meta`)"""
