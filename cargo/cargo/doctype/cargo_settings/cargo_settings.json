@@ -78,7 +78,17 @@
   "first_storage_disk_growth_percent",
   "storage_disk_min_hours_between_growth",
   "signed_urls_section",
-  "signable_operations"
+  "signable_operations",
+  "seaweedfs_tab",
+  "seaweedfs_minimums_section",
+  "minimum_master_machines",
+  "minimum_filer_machines",
+  "minimum_s3_machines",
+  "minimum_mariadb_machines",
+  "column_break_seaweedfs_minimums",
+  "minimum_volume_machines",
+  "minimum_admin_machines",
+  "minimum_worker_machines"
  ],
  "fields": [
   {
@@ -562,13 +572,87 @@
    "fieldname": "atlas_section",
    "fieldtype": "Section Break",
    "label": "Atlas"
+  },
+  {
+   "fieldname": "seaweedfs_tab",
+   "fieldtype": "Tab Break",
+   "label": "SeaweedFS"
+  },
+  {
+   "description": "Fewest machines each service runs on in an Active cluster, so it survives losing one.",
+   "fieldname": "seaweedfs_minimums_section",
+   "fieldtype": "Section Break",
+   "label": "Cluster Minimums"
+  },
+  {
+   "default": "3",
+   "description": "Masters elect a leader over Raft, which needs three.",
+   "fieldname": "minimum_master_machines",
+   "fieldtype": "Int",
+   "label": "Minimum Master Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "2",
+   "fieldname": "minimum_filer_machines",
+   "fieldtype": "Int",
+   "label": "Minimum Filer Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "2",
+   "fieldname": "minimum_s3_machines",
+   "fieldtype": "Int",
+   "label": "Minimum S3 Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "2",
+   "fieldname": "minimum_mariadb_machines",
+   "fieldtype": "Int",
+   "label": "Minimum MariaDB Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_seaweedfs_minimums",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "2",
+   "fieldname": "minimum_volume_machines",
+   "fieldtype": "Int",
+   "label": "Minimum Volume Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "One admin schedules maintenance for the whole cluster.",
+   "fieldname": "minimum_admin_machines",
+   "fieldtype": "Int",
+   "label": "Minimum Admin Machines",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "default": "2",
+   "description": "Workers run maintenance, so losing one only slows it down.",
+   "fieldname": "minimum_worker_machines",
+   "fieldtype": "Int",
+   "label": "Minimum Worker Machines",
+   "non_negative": 1,
+   "reqd": 1
   }
  ],
  "grid_page_length": 50,
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-04 14:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cargo",
  "name": "Cargo Settings",

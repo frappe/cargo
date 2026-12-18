@@ -16,6 +16,7 @@ from cargo.object_storage.seaweedfs_pyinfra import stages
 from cargo.object_storage.seaweedfs_pyinfra.host import run_stage
 
 if TYPE_CHECKING:
+	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 	from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
 		SeaweedFSClusterService,
 	)
@@ -23,24 +24,9 @@ if TYPE_CHECKING:
 
 REPLICATION_PATTERN = re.compile(r"^\d{3}$")
 
-# Fewest machines each service must run on so an Active cluster survives losing one.
-# Masters elect a leader over Raft, which needs three.
-# One admin schedules maintenance; workers run it, so losing one worker only slows it down.
-MINIMUM_MACHINES_PER_SERVICE = {
-	"master": 3,
-	"filer": 2,
-	"s3": 2,
-	"mariadb": 2,
-	"volume": 2,
-	"admin": 1,
-	"worker": 2,
-}
-
 # Erasure coding splits a volume into 10 data and 4 parity shards and can rebuild from any 10.
 ERASURE_CODING_SHARDS = 14
 ERASURE_CODING_PARITY_SHARDS = 4
-
-MINIMUM_MAINTENANCE_INTERVAL_MINUTES = 5
 
 # The SeaweedFS scripts and templates, relative to the cargo app.
 CONF = "object_storage/conf/seaweedfs"
@@ -98,14 +84,9 @@ class SeaweedFSCluster(PipelineBuilder):
 	# end: auto-generated types
 
 	def validate(self) -> None:
-		self.validate_version()
 		self.validate_replication()
 		self.validate_machines()
 		self.validate_services()
-		self.validate_admin()
-		self.validate_high_availability()
-		self.validate_volume_placement()
-		self.validate_maintenance()
 
 	def before_insert(self) -> None:
 		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
@@ -115,20 +96,36 @@ class SeaweedFSCluster(PipelineBuilder):
 		if not self.s3_access_key:
 			self.s3_access_key = frappe.generate_hash(length=20).upper()
 
+	@property
+	def minimum_machines_per_service(self) -> dict[str, int]:
+		"""Fewest machines each service runs on in an Active cluster, from Cargo Settings."""
+		settings: CargoSettings = frappe.get_cached_doc("Cargo Settings")
+		return {
+			"master": settings.minimum_master_machines,
+			"filer": settings.minimum_filer_machines,
+			"s3": settings.minimum_s3_machines,
+			"mariadb": settings.minimum_mariadb_machines,
+			"volume": settings.minimum_volume_machines,
+			"admin": settings.minimum_admin_machines,
+			"worker": settings.minimum_worker_machines,
+		}
+
 	def get_default_services(self, disk_type: str) -> list[str]:
-		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. The first three
-		machines also run a master, the first ssd the admin, the first two hdd the workers."""
+		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. Machines also run a
+		master, and hdd machines a worker, until Cargo Settings' minimums are met; the first ssd runs
+		the admin."""
 		count = {"master": 0, "admin": 0, "worker": 0}
 		for service in self.services:
 			if service.service in count:
 				count[service.service] += 1
 
+		minimum = self.minimum_machines_per_service
 		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
-		if count["master"] < MINIMUM_MACHINES_PER_SERVICE["master"]:
+		if count["master"] < minimum["master"]:
 			services.append("master")
 		if disk_type == "ssd" and not count["admin"]:
 			services.append("admin")
-		if disk_type == "hdd" and count["worker"] < MINIMUM_MACHINES_PER_SERVICE["worker"]:
+		if disk_type == "hdd" and count["worker"] < minimum["worker"]:
 			services.append("worker")
 		return services
 
@@ -268,109 +265,6 @@ class SeaweedFSCluster(PipelineBuilder):
 			},
 			is_path=True,
 		)
-
-	def validate_maintenance(self) -> None:
-		if cint(self.maintenance_interval_minutes) < MINIMUM_MAINTENANCE_INTERVAL_MINUTES:
-			frappe.throw(
-				_("{0} must be at least {1}.").format(
-					_(self.meta.get_label("maintenance_interval_minutes")),
-					MINIMUM_MAINTENANCE_INTERVAL_MINUTES,
-				)
-			)
-
-		knobs = []
-		if self.move_to_hdd:
-			knobs.append(("move_full_percent", "move_quiet_for"))
-		if self.hdd_erasure_coding:
-			knobs.append(("encode_full_percent", "encode_quiet_for"))
-
-		for full_percent, quiet_for in knobs:
-			if not 0 < flt(self.get(full_percent)) <= 100:
-				frappe.throw(_("{0} must be between 1 and 100.").format(_(self.meta.get_label(full_percent))))
-
-			if flt(self.get(quiet_for)) <= 0:
-				frappe.throw(_("{0} must be longer than zero.").format(_(self.meta.get_label(quiet_for))))
-
-	def validate_admin(self) -> None:
-		"""One admin schedules maintenance for every master, so a second would run each job twice."""
-		admins = [row for row in self.services if row.service == "admin"]
-		if len(admins) > 1:
-			frappe.throw(_("A cluster runs one admin, found {0}.").format(len(admins)))
-
-		ssd_machines = {row.machine for row in self.machines if row.disk_type == "ssd"}
-		for row in admins:
-			if row.machine not in ssd_machines:
-				frappe.throw(_("Row {0}: the admin must run on an ssd machine.").format(row.idx))
-
-	def validate_high_availability(self) -> None:
-		"""An Active cluster runs every service on enough machines to lose one."""
-		if self.status != "Active":
-			return
-
-		service_map = {}
-		for service in self.services:
-			if service.service not in service_map:
-				service_map[service.service] = {service.machine}
-			else:
-				service_map[service.service].add(service.machine)
-
-		for service, minimum in MINIMUM_MACHINES_PER_SERVICE.items():
-			found = len(service_map.get(service, set()))
-			if found < minimum:
-				frappe.throw(
-					_("{0} must run on at least {1} machines in an Active cluster, found {2}.").format(
-						service, minimum, found
-					)
-				)
-
-	def validate_volume_placement(self) -> None:
-		"""Each disk type needs a volume server per copy. Volumes are replicated before they are
-		erasure coded, so erasure-coded hdd also needs one per four shards, whichever is more."""
-		if self.status != "Active":
-			return
-
-		volume_service_map = {"ssd": set(), "hdd": set()}
-		machine_type_map = {
-			"ssd": {machine.machine for machine in self.machines if machine.disk_type == "ssd"},
-			"hdd": {machine.machine for machine in self.machines if machine.disk_type == "hdd"},
-		}
-		for service in self.services:
-			if service.service == "volume":
-				if service.machine in machine_type_map["ssd"]:
-					volume_service_map["ssd"].add(service.machine)
-				if service.machine in machine_type_map["hdd"]:
-					volume_service_map["hdd"].add(service.machine)
-
-		if volume_service_map["ssd"] and len(volume_service_map["ssd"]) < copies(self.ssd_replication):
-			frappe.throw(
-				_("ssd replication {0} needs volumes on at least {1} ssd machines, found {2}.").format(
-					self.ssd_replication, copies(self.ssd_replication), len(volume_service_map["ssd"])
-				)
-			)
-
-		if volume_service_map["hdd"] and len(volume_service_map["hdd"]) < copies(self.hdd_replication):
-			frappe.throw(
-				_("hdd replication {0} needs volumes on at least {1} hdd machines, found {2}.").format(
-					self.hdd_replication, copies(self.hdd_replication), len(volume_service_map["hdd"])
-				)
-			)
-
-		minimum_erasure_coding_machines = math.ceil(ERASURE_CODING_SHARDS / ERASURE_CODING_PARITY_SHARDS)
-		if (
-			self.hdd_erasure_coding
-			and volume_service_map["hdd"]
-			and len(volume_service_map["hdd"]) < minimum_erasure_coding_machines
-		):
-			frappe.throw(
-				_("hdd erasure coding needs volumes on at least {0} hdd machines, found {1}.").format(
-					minimum_erasure_coding_machines, len(volume_service_map["hdd"])
-				)
-			)
-
-	def validate_version(self) -> None:
-		"""A release tag of the open-source repository, such as 4.56; it becomes part of the download URL."""
-		if not re.fullmatch(r"\d+\.\d+", self.seaweedfs_version or ""):
-			frappe.throw(_("SeaweedFS Version must be a release number, like 4.56."))
 
 	def validate_replication(self) -> None:
 		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""
