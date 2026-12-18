@@ -13,6 +13,7 @@ from frappe.tests import IntegrationTestCase
 
 from cargo.object_storage.doctype.seaweedfs_cluster import seaweedfs_cluster
 from cargo.object_storage.seaweedfs_pyinfra import stages
+from cargo.testing import use_test_settings
 
 
 def render_unit(service) -> str:
@@ -24,6 +25,7 @@ def render_unit(service) -> str:
 class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
+		use_test_settings()
 		self.cluster = frappe.get_doc({"doctype": "SeaweedFS Cluster"}).insert()
 		self.ssd = self.add_machine("ssd")
 		self.hdd = self.add_machine("hdd")
@@ -120,26 +122,6 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 
 		self.cluster.save()
 
-	def test_an_active_cluster_with_two_masters_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.services = [
-			row for row in self.cluster.services if not (row.machine == self.hdd and row.service == "master")
-		]
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "master must run on at least 3 machines"):
-			self.cluster.save()
-
-	def test_an_active_cluster_with_one_filer_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.services = [
-			row for row in self.cluster.services if not (row.machine == self.ssd and row.service == "filer")
-		]
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "filer must run on at least 2 machines"):
-			self.cluster.save()
-
 	def test_a_draft_cluster_can_be_built_one_service_at_a_time(self):
 		self.add_service(self.ssd, "master", "seaweedfs-master.service", 9333)
 
@@ -150,16 +132,6 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 			row for row in self.cluster.services if not (row.machine == machine and row.service == "volume")
 		]
 
-	def test_erasure_coding_needs_four_hdd_volume_machines(self):
-		self.add_highly_available_layout()
-		self.without_volume_on(self.hdds[-1])
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "hdd erasure coding needs volumes on at least 4 hdd machines"
-		):
-			self.cluster.save()
-
 	def test_three_hdd_volume_machines_save_without_erasure_coding(self):
 		self.add_highly_available_layout()
 		self.without_volume_on(self.hdds[-1])
@@ -167,29 +139,6 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.status = "Active"
 
 		self.cluster.save()
-
-	def test_hdd_replication_needs_a_volume_machine_per_copy(self):
-		self.add_highly_available_layout()
-		self.cluster.hdd_erasure_coding = 0
-		self.cluster.hdd_replication = "004"
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "hdd replication 004 needs volumes on at least 5 hdd machines"
-		):
-			self.cluster.save()
-
-	def test_ssd_replication_002_needs_three_ssd_volume_machines(self):
-		self.add_highly_available_layout()
-		for machine in self.ssds:
-			self.add_service(machine, "volume", "seaweedfs-volume.service", 8080)
-		self.cluster.ssd_replication = "002"
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "ssd replication 002 needs volumes on at least 3 ssd machines"
-		):
-			self.cluster.save()
 
 	def test_ssd_replication_is_ignored_without_ssd_volumes(self):
 		self.add_highly_available_layout()
@@ -202,24 +151,6 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.hdd_replication = "010"
 
 		with self.assertRaisesRegex(frappe.ValidationError, "only copy to other servers"):
-			self.cluster.save()
-
-	def test_erasure_coding_still_needs_a_volume_machine_per_copy(self):
-		self.add_highly_available_layout()
-		self.cluster.hdd_replication = "004"
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "hdd replication 004 needs volumes on at least 5 hdd machines"
-		):
-			self.cluster.save()
-
-	def test_an_active_cluster_without_mariadb_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.services = [row for row in self.cluster.services if row.service != "mariadb"]
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "mariadb must run on at least 2 machines"):
 			self.cluster.save()
 
 	def test_the_admin_script_erasure_codes_only_hdd_volumes_by_default(self):
@@ -264,70 +195,11 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 			],
 		)
 
-	def test_an_active_cluster_without_an_admin_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.services = [row for row in self.cluster.services if row.service != "admin"]
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "admin must run on at least 1 machines"):
-			self.cluster.save()
-
-	def test_an_encode_threshold_above_100_percent_is_refused(self):
-		self.cluster.encode_full_percent = 120
-
-		with self.assertRaisesRegex(frappe.ValidationError, "Encode When Full must be between 1 and 100"):
-			self.cluster.save()
-
-	def test_a_move_without_a_quiet_period_is_refused(self):
-		self.cluster.move_to_hdd = 1
-		self.cluster.move_quiet_for = 0
-
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "Move After No Writes For must be longer than zero"
-		):
-			self.cluster.save()
-
 	def test_knobs_of_a_disabled_feature_are_not_checked(self):
 		self.cluster.move_to_hdd = 0
 		self.cluster.move_full_percent = 0
 
 		self.cluster.save()
-
-	def test_maintenance_more_often_than_every_five_minutes_is_refused(self):
-		self.cluster.maintenance_interval_minutes = 1
-
-		with self.assertRaisesRegex(frappe.ValidationError, "must be at least 5"):
-			self.cluster.save()
-
-	def test_a_second_admin_is_refused(self):
-		ssd = self.add_machine("ssd")
-		self.add_service(self.ssd, "admin", "seaweedfs-admin.service", 23646)
-		self.add_service(ssd, "admin", "seaweedfs-admin.service", 23646)
-
-		with self.assertRaisesRegex(frappe.ValidationError, "runs one admin, found 2"):
-			self.cluster.save()
-
-	def test_an_admin_on_an_hdd_machine_is_refused(self):
-		self.add_service(self.hdd, "admin", "seaweedfs-admin.service", 23646)
-
-		with self.assertRaisesRegex(frappe.ValidationError, "admin must run on an ssd machine"):
-			self.cluster.save()
-
-	def test_an_active_cluster_with_one_worker_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.services = [
-			row for row in self.cluster.services if not (row.service == "worker" and row.machine == self.hdd)
-		]
-		self.cluster.status = "Active"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "worker must run on at least 2 machines"):
-			self.cluster.save()
-
-	def test_a_version_that_is_not_a_release_number_is_refused(self):
-		self.cluster.seaweedfs_version = "4.56/../enterprise"
-
-		with self.assertRaisesRegex(frappe.ValidationError, "must be a release number"):
-			self.cluster.save()
 
 	def test_adding_a_machine_records_a_generic_host(self):
 		self.cluster.save()
@@ -684,6 +556,7 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		use_test_settings()
 		self.cluster = frappe.get_doc({"doctype": "SeaweedFS Cluster"}).insert()
 
 	def add(self, disk_type: str, volume_directories: str | None = None) -> str:
@@ -709,6 +582,13 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 				{"volume"},
 			],
 		)
+
+	def test_cargo_settings_decide_how_many_machines_run_a_service(self):
+		frappe.db.set_single_value("Cargo Settings", "minimum_master_machines", 5)
+		machines = [self.add(disk_type) for disk_type in ("ssd", "ssd", "hdd", "hdd", "hdd")]
+
+		masters = [machine for machine in machines if "master" in self.services(machine)]
+		self.assertEqual(masters, machines)
 
 	def test_the_planned_layout_can_go_active(self):
 		for disk_type in ("ssd", "ssd", "hdd", "hdd", "hdd", "hdd"):

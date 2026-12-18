@@ -50,6 +50,13 @@ class CargoSettings(Document):
 		letsencrypt_account_key: DF.Password | None
 		letsencrypt_email: DF.Data | None
 		max_storage_node_disk: DF.Int
+		minimum_admin_machines: DF.Int
+		minimum_filer_machines: DF.Int
+		minimum_mariadb_machines: DF.Int
+		minimum_master_machines: DF.Int
+		minimum_s3_machines: DF.Int
+		minimum_volume_machines: DF.Int
+		minimum_worker_machines: DF.Int
 		node_offline_seconds: DF.Int
 		one_click_repository_branch: DF.Data | None
 		one_click_repository_url: DF.Data | None
@@ -74,6 +81,7 @@ class CargoSettings(Document):
 		self.validate_signup_apps()
 		self.validate_health_thresholds()
 		self.validate_signable_operations()
+		self.validate_seaweedfs_minimums()
 
 	def validate_signup_apps(self) -> None:
 		branches = {row.branch for row in self.frappe_branches}
@@ -108,6 +116,20 @@ class CargoSettings(Document):
 
 		if self.disk_critical_percent >= self.disk_degraded_percent:
 			frappe.throw(_("Disk Critical Percent must be lower than Disk Degraded Percent."))
+
+	def validate_seaweedfs_minimums(self) -> None:
+		fieldnames = (
+			"minimum_master_machines",
+			"minimum_filer_machines",
+			"minimum_s3_machines",
+			"minimum_mariadb_machines",
+			"minimum_volume_machines",
+			"minimum_admin_machines",
+			"minimum_worker_machines",
+		)
+		for fieldname in fieldnames:
+			if self.get(fieldname) < 1:
+				frappe.throw(_("{0} must be at least 1.").format(_(self.meta.get_label(fieldname))))
 
 	@frappe.whitelist()
 	def build_base_images(self) -> list[str]:
