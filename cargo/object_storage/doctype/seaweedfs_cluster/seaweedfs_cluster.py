@@ -114,13 +114,16 @@ class SeaweedFSCluster(PipelineBuilder):
 		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. Machines also run a
 		master, and hdd machines a worker, until Cargo Settings' minimums are met; the first ssd runs
 		the admin."""
+		# Default services on a machine based on it's disk type.
+		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
+
 		count = {"master": 0, "admin": 0, "worker": 0}
 		for service in self.services:
 			if service.service in count:
 				count[service.service] += 1
 
 		minimum = self.minimum_machines_per_service
-		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
+		# Additional services we are running based on the disk type and minimum service count.
 		if count["master"] < minimum["master"]:
 			services.append("master")
 		if disk_type == "ssd" and not count["admin"]:
