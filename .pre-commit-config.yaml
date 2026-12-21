@@ -12,6 +12,8 @@ repos:
         files: "cargo.*"
         exclude: ".*json$|.*txt$|.*csv|.*md|.*svg"
       - id: check-merge-conflict
+        # CI is never mid-merge, so the hook checks nothing without this.
+        args: [--assume-in-merge]
       - id: check-ast
       - id: check-json
       - id: check-toml
