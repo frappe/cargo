@@ -96,6 +96,7 @@ class SeaweedFSClusterService(Document):
 				context["masters"] = cluster.get_endpoints("master")
 				context["mariadb_host"] = cluster.mariadb_host
 				context["mariadb_password"] = cluster.get_password("mariadb_password")
+				context["ssd_replication"] = cluster.ssd_replication
 			case "s3":
 				context["filers"] = cluster.get_endpoints("filer")
 				context["s3_access_key"] = cluster.s3_access_key
