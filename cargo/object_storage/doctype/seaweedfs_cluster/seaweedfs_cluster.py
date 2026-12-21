@@ -82,7 +82,7 @@ class SeaweedFSCluster(PipelineBuilder):
 		seaweedfs_version: DF.Data
 		services: DF.Table[SeaweedFSClusterService]
 		ssd_replication: DF.Data
-		status: DF.Literal["Draft", "Active", "Broken"]
+		status: DF.Literal["Draft", "Setting Up", "Active", "Broken"]
 	# end: auto-generated types
 
 	def validate(self) -> None:
@@ -122,16 +122,21 @@ class SeaweedFSCluster(PipelineBuilder):
 	def get_default_services(self, disk_type: str) -> list[str]:
 		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. Machines also run a
 		master, and hdd machines a worker, until Cargo Settings' minimums are met; the first ssd runs
-		the admin."""
-		# Default services on a machine based on it's disk type.
-		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
-
+		the admin. Once the cluster is Active its core is fixed, so a machine only adds storage."""
 		count = {"master": 0, "admin": 0, "worker": 0}
 		for service in self.services:
 			if service.service in count:
 				count[service.service] += 1
 
 		minimum = self.minimum_machines_per_service
+		if self.status == "Active":
+			services = ["volume"]
+			if disk_type == "hdd" and count["worker"] < minimum["worker"]:
+				services.append("worker")
+			return services
+
+		# Default services on a machine based on it's disk type.
+		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
 		# Additional services we are running based on the disk type and minimum service count.
 		if count["master"] < minimum["master"]:
 			services.append("master")
@@ -145,8 +150,12 @@ class SeaweedFSCluster(PipelineBuilder):
 	def add_machine(
 		self, address: str, disk_type: str, disk_size_gb: int, volume_directories: str | None = None
 	) -> dict[str, str]:
-		"""Record a host we already run, give it the services its disk type calls for, and start
-		setting it up. Nothing is provisioned: setup waits until the host accepts Cargo's key."""
+		"""Record a host we already run and give it the services its disk type calls for. Nothing
+		is provisioned. A Draft cluster's machines wait for Set Up Cluster; an Active cluster's start
+		setting up at once, and their setup waits until the host accepts Cargo's key."""
+		if self.status not in ("Draft", "Active"):
+			frappe.throw(_("Machines can only be added to a Draft or Active cluster."))
+
 		machine = frappe.get_doc(
 			{
 				"doctype": "Machine",
@@ -171,9 +180,29 @@ class SeaweedFSCluster(PipelineBuilder):
 				},
 			)
 		self.save()
-		self._set_up_machine.run_as_pipeline(machine.name)
+		if self.status == "Active":
+			self._set_up_machine.run_as_pipeline(machine.name)
 
 		return {"machine": machine.name, "ssh_public_key": machine.ssh_public_key}
+
+	@frappe.whitelist()
+	def set_up_cluster(self) -> None:
+		"""Sets up every machine at once. Each one is written knowing the whole core, so masters
+		start with all their peers and no machine's lists change afterwards. Running it again while
+		Setting Up retries every machine; setup only changes what differs."""
+		if self.status not in ("Draft", "Setting Up"):
+			frappe.throw(_("Only a Draft cluster can be set up."))
+		if not self.machines:
+			frappe.throw(_("Add the cluster's machines before setting it up."))
+
+		running_setup = self.get_running_setup()
+		if running_setup:
+			frappe.throw(_("Wait for the setup in {0} to finish.").format(running_setup))
+
+		self.status = "Setting Up"
+		self.save()
+		for row in self.machines:
+			self._set_up_machine.run_as_pipeline(row.machine)
 
 	@flow
 	def _set_up_machine(self, machine: str) -> None:
@@ -182,6 +211,22 @@ class SeaweedFSCluster(PipelineBuilder):
 		self.set_up_mariadb(machine)
 		self.start_services(machine, weed_changed)
 		self.configure_admin(machine)
+		self.activate_once_set_up()
+
+	def get_running_setup(self) -> str | None:
+		"""The machine setup pipeline still queued or running, if any."""
+		pipelines = frappe.get_all(
+			"Pipeline",
+			filters={
+				"linked_doctype": self.doctype,
+				"linked_docname": self.name,
+				"main_method_name": "_set_up_machine",
+				"status": ("in", ["Queued", "Running"]),
+			},
+			pluck="name",
+			limit=1,
+		)
+		return pipelines[0] if pipelines else None
 
 	@task
 	def wait_for_ssh(self, machine: str) -> None:
@@ -216,6 +261,17 @@ class SeaweedFSCluster(PipelineBuilder):
 				replication_password,
 			)
 			return
+
+		primary_status = frappe.db.get_value(
+			"SeaweedFS Cluster Service",
+			{"parent": self.name, "machine": self.mariadb_primary, "service": "mariadb"},
+			"status",
+		)
+		if primary_status != "Active":
+			self.wait(
+				_("Waiting for the MariaDB primary {0} to start.").format(self.mariadb_primary),
+				for_=SSH_WAIT_SECONDS,
+			)
 
 		primary_address = frappe.db.get_value("Machine", self.mariadb_primary, "address")
 		run_stage(
@@ -252,6 +308,16 @@ class SeaweedFSCluster(PipelineBuilder):
 		for service in self.get_machine_services(machine):
 			if service.service == "admin":
 				run_stage(frappe.get_doc("Machine", machine), stages.configure_admin, service)
+
+	@task
+	def activate_once_set_up(self) -> None:
+		"""The last machine to finish setting up makes the cluster Active."""
+		if self.status != "Setting Up":
+			return
+
+		statuses = frappe.get_all("SeaweedFS Cluster Service", filters={"parent": self.name}, pluck="status")
+		if all(status == "Active" for status in statuses):
+			frappe.db.set_value(self.doctype, self.name, "status", "Active")
 
 	def get_machine_services(self, machine: str) -> list["SeaweedFSClusterService"]:
 		services = []

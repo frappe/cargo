@@ -5,7 +5,19 @@ frappe.ui.form.on("SeaweedFS Cluster", {
 	refresh(frm) {
 		if (frm.is_new()) return;
 
-		frm.add_custom_button(__("Add Machine"), () => add_machine(frm));
+		if (["Draft", "Active"].includes(frm.doc.status)) {
+			frm.add_custom_button(__("Add Machine"), () => add_machine(frm));
+		}
+		if (["Draft", "Setting Up"].includes(frm.doc.status) && frm.doc.machines.length) {
+			frm.add_custom_button(__("Set Up Cluster"), () =>
+				frappe.confirm(
+					__(
+						"Set up every machine now? Add the whole core first: it is fixed once set up."
+					),
+					() => frm.call("set_up_cluster").then(() => frm.reload_doc())
+				)
+			);
+		}
 	},
 });
 
@@ -42,11 +54,17 @@ function add_machine(frm) {
 			frm.call("add_machine", values).then(({ message }) => {
 				dialog.hide();
 				frm.reload_doc();
+				const next_step =
+					frm.doc.status === "Active"
+						? __("Setup has started and continues once Cargo can reach it.")
+						: __("It is set up with the rest when you click Set Up Cluster.");
 				frappe.msgprint({
 					title: __("Added {0}", [message.machine]),
 					message: `<p>${__(
-						"Append this key to /root/.ssh/authorized_keys on the host. Setup has started and continues once Cargo can reach it:"
-					)}</p><pre>${frappe.utils.escape_html(message.ssh_public_key)}</pre>`,
+						"Append this key to /root/.ssh/authorized_keys on the host."
+					)} ${next_step}</p><pre>${frappe.utils.escape_html(
+						message.ssh_public_key
+					)}</pre>`,
 				});
 			});
 		},
