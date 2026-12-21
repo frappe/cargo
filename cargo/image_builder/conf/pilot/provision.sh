@@ -474,6 +474,10 @@ if grep -qs '^jwt_secret = ' "$BENCH_PATH/bench.toml" || grep -qs '"pilot_auth_t
 	exit 1
 fi
 
+# Swapped build memory can hold secrets
+swapoff "$VM_SWAP_FILE"
+rm -f "$VM_SWAP_FILE"
+
 # Deleted files, such as the audit log with the admin password, keep their blocks until overwritten.
 # Discard frees them on the zvol; without it, zeros overwrite them. dd stops when the disk is full.
 if [ "$(cat /sys/block/vda/queue/discard_max_bytes)" -gt 0 ]; then

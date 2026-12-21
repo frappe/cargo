@@ -124,6 +124,7 @@ class TestProvisionScript(unittest.TestCase):
 		wipe = self.source.index("discard_max_bytes")
 		self.assertLess(self.source.index('rm -f "$BENCH_PATH/.active-jtis.json"'), wipe)
 		self.assertLess(self.source.index("rm -f /var/log/audit/audit.log*"), wipe)
+		self.assertLess(self.source.index('rm -f "$VM_SWAP_FILE"'), wipe)
 		self.assertLess(wipe, self.source.rindex("\nsync"))
 
 	def test_idle_restart_waits_past_the_warm_capture(self):
