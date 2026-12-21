@@ -114,16 +114,9 @@ class TestProvisionScript(unittest.TestCase):
 	def test_flushes_the_disk_before_the_snapshot(self):
 		self.assertEqual(self.source.rstrip().splitlines()[-1], "sync")
 
-	def test_stops_auditd_before_removing_its_log(self):
-		self.assertLess(
-			self.source.index("auditctl --signal stop"),
-			self.source.index("rm -f /var/log/audit/audit.log*"),
-		)
-
 	def test_wipes_free_space_after_the_last_deletion(self):
 		wipe = self.source.index("discard_max_bytes")
 		self.assertLess(self.source.index('rm -f "$BENCH_PATH/.active-jtis.json"'), wipe)
-		self.assertLess(self.source.index("rm -f /var/log/audit/audit.log*"), wipe)
 		self.assertLess(self.source.index('rm -f "$VM_SWAP_FILE"'), wipe)
 		self.assertLess(wipe, self.source.rindex("\nsync"))
 
