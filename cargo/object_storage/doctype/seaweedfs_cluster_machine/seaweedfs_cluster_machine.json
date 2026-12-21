@@ -1,0 +1,52 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "machine",
+  "disk_type",
+  "is_set_up"
+ ],
+ "fields": [
+  {
+   "fieldname": "machine",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Machine",
+   "options": "Machine",
+   "reqd": 1
+  },
+  {
+   "fieldname": "disk_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Disk Type",
+   "options": "ssd\nhdd",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "description": "Its whole setup finished, the maintenance script included",
+   "fieldname": "is_set_up",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Set Up",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-21 19:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Object Storage",
+ "name": "SeaweedFS Cluster Machine",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

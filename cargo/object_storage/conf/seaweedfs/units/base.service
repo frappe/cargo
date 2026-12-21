@@ -1,0 +1,19 @@
+{#-
+  One SeaweedFS service as a systemd unit. Each service's template fills in the command; units start
+  in any order, since every service retries the masters (and the admin) until they answer.
+-#}
+[Unit]
+Description=SeaweedFS {{ service }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=seaweedfs
+Group=seaweedfs
+{% block service %}{% endblock %}ExecStart={{ weed }} {% block command required %}{% endblock %}
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+{#-
+  Read after Debian's own settings. Both ssd machines keep a binlog, so either can be promoted
+  when the other fails. A new replica replays the primary's binlog from the start, so it is kept
+  for 14 days; a replica added later than that needs a copy of the data first. The replica only
+  takes writes from replication.
+-#}
+[mysqld]
+bind-address = {{ address }}
+server-id = {{ server_id }}
+log_bin = mariadb-bin
+binlog_format = ROW
+log_slave_updates = ON
+gtid_strict_mode = ON
+expire_logs_days = 14
+{% if read_only -%}
+read_only = ON
+{% endif -%}

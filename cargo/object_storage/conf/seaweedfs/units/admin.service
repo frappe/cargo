@@ -1,0 +1,8 @@
+{% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
+{#-
+  dataDir keeps the maintenance job settings across restarts. The password stays out of this
+  world-readable unit, in a root-only file systemd reads.
+-#}
+{% block service %}EnvironmentFile=/etc/seaweedfs/admin.env
+{% endblock %}
+{% block command %}admin -ip={{ address }} -port={{ port }} -master={{ masters }} -dataDir={{ directory }} -adminPassword=${ADMIN_PASSWORD}{% endblock %}
