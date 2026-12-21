@@ -45,7 +45,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Draft\nActive\nBroken",
+   "options": "Draft\nSetting Up\nActive\nBroken",
    "reqd": 1
   },
   {
@@ -248,7 +248,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-21 18:00:00.000000",
+ "modified": "2026-12-21 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

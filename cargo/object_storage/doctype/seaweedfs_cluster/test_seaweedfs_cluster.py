@@ -412,6 +412,28 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertTrue(self.set_up(self.hdd, weed_changed=True)["start_services"][-1])
 		self.assertFalse(self.set_up(self.hdd, weed_changed=False)["start_services"][-1])
 
+	def test_the_replica_waits_for_the_primary_to_start(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.save()
+
+		with patch.object(PipelineBuilder, "wait") as wait:
+			self.set_up(self.ssds[1])
+
+		self.assertIn("Waiting for the MariaDB primary", wait.call_args.args[0])
+
+	def test_the_last_machine_set_up_makes_the_cluster_active(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.status = "Setting Up"
+		self.cluster.save()
+
+		for machine in [row.machine for row in self.cluster.machines]:
+			self.assertEqual(self.cluster.reload().status, "Setting Up")
+			self.set_up(machine)
+
+		self.assertEqual(self.cluster.reload().status, "Active")
+
 	def test_units_that_did_not_start_fail_the_setup(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "Could not start seaweedfs-worker.service on"):
 			self.set_up(self.hdd, failed_units=("seaweedfs-worker.service",))
@@ -612,9 +634,13 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 		self.cluster = frappe.get_doc({"doctype": "SeaweedFS Cluster"}).insert()
 
 	def add(self, disk_type: str, volume_directories: str | None = None) -> str:
+		"""Adds a machine; only an Active cluster starts setting it up."""
 		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
 			machine = self.cluster.add_machine("10.0.0.30", disk_type, 2000, volume_directories)["machine"]
-		run_as_pipeline.assert_called_once_with(machine)
+		if self.cluster.status == "Active":
+			run_as_pipeline.assert_called_once_with(machine)
+		else:
+			run_as_pipeline.assert_not_called()
 		return machine
 
 	def services(self, machine: str) -> set[str]:
@@ -664,6 +690,66 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 			row for row in self.cluster.services if row.machine == machine and row.service == "volume"
 		)
 		self.assertEqual(volume.directory, "/mnt/hdd1,/mnt/hdd2")
+
+	def test_a_draft_cluster_waits_for_set_up_cluster(self):
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.add_machine("10.0.0.30", "ssd", 2000)
+
+		run_as_pipeline.assert_not_called()
+
+	def test_set_up_cluster_sets_up_every_machine(self):
+		machines = [self.add(disk_type) for disk_type in ("ssd", "ssd", "hdd")]
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.set_up_cluster()
+
+		self.assertEqual([call.args[0] for call in run_as_pipeline.call_args_list], machines)
+		self.assertEqual(self.cluster.reload().status, "Setting Up")
+
+	def test_set_up_cluster_waits_for_a_running_setup(self):
+		self.add("ssd")
+		pipeline = frappe.get_doc(
+			{
+				"doctype": "Pipeline",
+				"linked_doctype": self.cluster.doctype,
+				"linked_docname": self.cluster.name,
+				"main_method_name": "_set_up_machine",
+				"main_method_title": "Set up machine",
+			}
+		).insert(ignore_permissions=True)
+		pipeline.db_set("status", "Running")
+		self.cluster.status = "Setting Up"
+		self.cluster.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, f"Wait for the setup in {pipeline.name}"):
+			self.cluster.set_up_cluster()
+
+	def test_an_active_cluster_is_not_set_up_again(self):
+		self.cluster.status = "Active"
+		self.cluster.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a Draft cluster"):
+			self.cluster.set_up_cluster()
+
+	def test_an_active_cluster_only_gets_storage_set_up_at_once(self):
+		self.cluster.status = "Active"
+		self.cluster.save()
+
+		ssd = self.add("ssd")
+		hdds = [self.add("hdd") for _ in range(3)]
+
+		self.assertEqual(self.services(ssd), {"volume"})
+		self.assertEqual(
+			[self.services(machine) for machine in hdds],
+			[{"volume", "worker"}, {"volume", "worker"}, {"volume"}],
+		)
+
+	def test_a_cluster_setting_up_takes_no_machines(self):
+		self.cluster.status = "Setting Up"
+		self.cluster.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Draft or Active"):
+			self.add("hdd")
 
 	def test_setup_waits_while_the_host_refuses_cargos_key(self):
 		machine = self.add("hdd")
