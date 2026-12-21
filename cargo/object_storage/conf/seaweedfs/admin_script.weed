@@ -4,7 +4,7 @@
   off because it cannot skip ssd volumes. The admin takes the lock, so no lock/unlock here.
 -#}
 {% if move_to_hdd -%}
-volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent={{ move_full_percent }} -quietFor={{ move_quiet_for }}s -apply
+volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent={{ move_full_percent }} -quietFor={{ move_quiet_for }}s -toReplication={{ hdd_replication }} -apply
 {% endif -%}
 {% if hdd_erasure_coding -%}
 {# An empty -collection matches only the unnamed collection; every bucket is its own. -#}

@@ -1,3 +1,6 @@
 {% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
-{#- The metadata store comes from /etc/seaweedfs/filer.toml, which the filer reads on start. -#}
-{% block command %}filer -ip={{ address }} -port={{ port }} -master={{ masters }}{% endblock %}
+{#-
+  The metadata store comes from /etc/seaweedfs/filer.toml, which the filer reads on start. New
+  writes land on ssd with the ssd copies; the admin script moves them to hdd later.
+-#}
+{% block command %}filer -ip={{ address }} -port={{ port }} -master={{ masters }} -disk=ssd -defaultReplicaPlacement={{ ssd_replication }}{% endblock %}
