@@ -29,6 +29,7 @@ MEMORY_UNIT="/etc/systemd/system/pilot-vm-memory.service"
 GROW_UNIT="/etc/systemd/system/pilot-grow-file-system@.service"
 GROW_RULE="/etc/udev/rules.d/90-pilot-grow-file-system.rules"
 VM_SWAP_FILE="/var/lib/pilot/swap"
+ZERO_FILL="/var/lib/pilot/zero-fill"
 
 BENCH_USER="${BENCH_USER:-frappe}"
 BENCH_UID="${BENCH_UID:-1000}"
@@ -440,6 +441,9 @@ apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache
 journalctl --vacuum-size=10M > /dev/null 2>&1 || true
 # The build ran as root over SSH, so auditd logged each build command. Each VM must start with its own empty log.
+# Stopped first, so it closes the log and writes nothing more before the snapshot. The unit refuses a manual stop.
+auditctl --signal stop
+timeout 30 sh -c 'while pgrep -x auditd > /dev/null; do sleep 1; done'
 rm -f /var/log/audit/audit.log*
 # Lets `su - frappe` reach its user services. Quoted so the uid resolves at login, not as root here.
 cat >> "/home/$BENCH_USER/.bashrc" <<'USER_BUS'
@@ -468,6 +472,20 @@ done
 if grep -qs '^jwt_secret = ' "$BENCH_PATH/bench.toml" || grep -qs '"pilot_auth_token"' "$BENCH_PATH"/sites/*/site_config.json; then
 	echo "Per-machine admin state is still in the image" >&2
 	exit 1
+fi
+
+# Swapped build memory can hold secrets
+swapoff "$VM_SWAP_FILE"
+rm -f "$VM_SWAP_FILE"
+
+# Deleted files, such as the audit log with the admin password, keep their blocks until overwritten.
+# Discard frees them on the zvol; without it, zeros overwrite them. dd stops when the disk is full.
+if [ "$(cat /sys/block/vda/queue/discard_max_bytes)" -gt 0 ]; then
+	fstrim /
+else
+	dd if=/dev/zero of="$ZERO_FILL" bs=1M status=none || true
+	sync "$ZERO_FILL"
+	rm -f "$ZERO_FILL"
 fi
 
 # Atlas snapshots this disk while the guest runs. Flush writes such as the units above first.
