@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
+REPLICATION_SQL = "/etc/mysql/replicate-primary.sql"
+REPLICATION_USER = "replicator"
 
 
 def install_seaweedfs(version: str) -> OperationMeta:
@@ -54,20 +56,31 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	)
 
 
-def set_up_mariadb(database_password: str | None) -> None:
-	"""The filers' metadata store, hardened as Pilot's secure_installation does before anything
-	uses it. The database and user only on the primary, given its password: replication brings
-	them to the replica."""
+def set_up_mariadb(mariadb: "SeaweedFSClusterService") -> None:
+	"""MariaDB with Cargo's config, hardened as Pilot's secure_installation does. The config, and
+	with it the binlog, is in place before anything is written, so a replica can replay it all."""
 	apt.packages(name="Install MariaDB", packages=["mariadb-server"], update=True, cache_time=3600)
-	systemd.service(name="Start MariaDB", service="mariadb.service", running=True, enabled=True)
-	# Root keeps logging in over the local socket only, as Debian sets it up.
+	config_changed = write_files(mariadb)
+	systemd.service(
+		name="Start MariaDB", service="mariadb.service", running=True, enabled=True, restarted=config_changed
+	)
+	# Root keeps logging in over the local socket only, as Debian sets it up. Kept out of the
+	# binlog: each machine does this itself, and a replica's own writes would break replication.
 	mysql.sql(
 		name="Secure MariaDB",
-		sql="DROP USER IF EXISTS ''@'localhost'; DROP USER IF EXISTS ''@'%'; DROP DATABASE IF EXISTS test;",
+		sql=(
+			"SET SESSION sql_log_bin = 0;"
+			" DROP USER IF EXISTS ''@'localhost'; DROP USER IF EXISTS ''@'%'; DROP DATABASE IF EXISTS test;"
+		),
 	)
-	if not database_password:
-		return
 
+
+def set_up_mariadb_primary(
+	mariadb: "SeaweedFSClusterService", database_password: str, replication_password: str
+) -> None:
+	"""The database and user the filers use, and the user a replica copies them with. Replication
+	brings both users to the replica."""
+	set_up_mariadb(mariadb)
 	mysql.database(
 		name="Create the seaweedfs database", database="seaweedfs", charset="utf8mb4", collate="utf8mb4_bin"
 	)
@@ -81,6 +94,68 @@ def set_up_mariadb(database_password: str | None) -> None:
 		privileges=["ALL"],
 		database="seaweedfs",
 	)
+	mysql.user(
+		name="Create the replication user",
+		user=REPLICATION_USER,
+		user_hostname="%",
+		password=replication_password,
+	)
+	mysql.privileges(
+		name="Let it read the binlog",
+		user=REPLICATION_USER,
+		user_hostname="%",
+		privileges=["REPLICATION SLAVE"],
+	)
+
+
+def set_up_mariadb_replica(
+	mariadb: "SeaweedFSClusterService", primary_address: str, replication_password: str
+) -> None:
+	"""Replays the primary's binlog from the start, and keeps following it. Replication is set up
+	once; the password goes through a root-only file, off the command line. Fails unless both
+	replication threads run."""
+	set_up_mariadb(mariadb)
+	change_master = (
+		f"CHANGE MASTER TO MASTER_HOST='{primary_address}', MASTER_PORT={mariadb.port},"
+		f" MASTER_USER='{REPLICATION_USER}', MASTER_PASSWORD='{replication_password}',"
+		" MASTER_USE_GTID=slave_pos;\nSTART SLAVE;\n"
+	)
+	files.put(
+		name="Write the replication setup",
+		src=io.StringIO(change_master),
+		dest=REPLICATION_SQL,
+		user="root",
+		group="root",
+		mode="600",
+	)
+	replicate = f"[ -n \"$(mariadb -NBe 'SHOW SLAVE STATUS')\" ] || mariadb < {REPLICATION_SQL}"
+	server.shell(name="Replicate the primary", commands=[replicate])
+	check = (
+		"for attempt in $(seq 30); do"
+		" status=$(mariadb -e 'SHOW SLAVE STATUS\\G');"
+		' echo "$status" | grep -q "Slave_IO_Running: Yes"'
+		' && echo "$status" | grep -q "Slave_SQL_Running: Yes" && exit 0;'
+		" sleep 2;"
+		' done; echo "$status" | grep -E "Running:|Last_.*Error:"; exit 1'
+	)
+	server.shell(name="Check that replication runs", commands=[check])
+
+
+def write_files(service: "SeaweedFSClusterService") -> bool:
+	"""Writes the service's unit and config files; whether any changed."""
+	files_changed = False
+	for path, template, mode in service.templates:
+		put = files.put(
+			name=f"Write {path}",
+			# nosemgrep: frappe-ssti -- template paths are fixed files shipped with the app.
+			src=io.StringIO(frappe.render_template(template, service.get_context(), is_path=True)),
+			dest=path,
+			user="root",
+			group="seaweedfs",
+			mode=mode,
+		)
+		files_changed = put.will_change or files_changed
+	return files_changed
 
 
 def start_services(services: list["SeaweedFSClusterService"], weed_changed: bool) -> dict[str, OperationMeta]:
@@ -93,19 +168,7 @@ def start_services(services: list["SeaweedFSClusterService"], weed_changed: bool
 				name=f"Create {directory}", path=directory, user="seaweedfs", group="seaweedfs", mode="750"
 			)
 
-		files_changed = False
-		for path, template, mode in service.templates:
-			put = files.put(
-				name=f"Write {path}",
-				# nosemgrep: frappe-ssti -- template paths are fixed files shipped with the app.
-				src=io.StringIO(frappe.render_template(template, service.get_context(), is_path=True)),
-				dest=path,
-				user="root",
-				group="seaweedfs",
-				mode=mode,
-			)
-			files_changed = put.will_change or files_changed
-
+		files_changed = write_files(service)
 		started[service.unit] = systemd.service(
 			name=f"Start {service.unit}",
 			service=service.unit,

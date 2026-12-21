@@ -111,4 +111,5 @@ class SeaweedFSClusterService(Document):
 			case "mariadb":
 				# Stable per machine and unique within the cluster, as replication needs; never 0.
 				context["server_id"] = zlib.crc32(self.machine.encode()) % 4294967295 + 1
+				context["read_only"] = self.machine != cluster.mariadb_primary
 		return context
