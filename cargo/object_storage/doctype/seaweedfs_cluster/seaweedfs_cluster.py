@@ -71,6 +71,8 @@ class SeaweedFSCluster(PipelineBuilder):
 		machines: DF.Table[SeaweedFSClusterMachine]
 		mariadb_host: DF.Data | None
 		mariadb_password: DF.Password | None
+		mariadb_primary: DF.Link | None
+		mariadb_replication_password: DF.Password | None
 		maintenance_interval_minutes: DF.Int
 		move_full_percent: DF.Percent
 		move_quiet_for: DF.Duration | None
@@ -84,12 +86,19 @@ class SeaweedFSCluster(PipelineBuilder):
 	# end: auto-generated types
 
 	def validate(self) -> None:
+		self.set_mariadb_primary()
 		self.validate_replication()
 		self.validate_machines()
 		self.validate_services()
+		self.validate_mariadb_primary()
 
 	def before_insert(self) -> None:
-		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
+		for fieldname in (
+			"mariadb_password",
+			"mariadb_replication_password",
+			"admin_password",
+			"s3_secret_key",
+		):
 			if not self.get(fieldname):
 				self.set(fieldname, frappe.generate_hash(length=32))
 
@@ -182,11 +191,6 @@ class SeaweedFSCluster(PipelineBuilder):
 		except Exception:
 			self.wait(_("Waiting for {0} to accept Cargo's SSH key.").format(machine), for_=SSH_WAIT_SECONDS)
 
-	@property
-	def mariadb_primary(self) -> str | None:
-		"""The first MariaDB machine, until failover makes the primary Cargo's to choose."""
-		return next((row.machine for row in self.services if row.service == "mariadb"), None)
-
 	def has_service(self, machine: str, service: str) -> bool:
 		return any(row.machine == machine and row.service == service for row in self.services)
 
@@ -201,8 +205,26 @@ class SeaweedFSCluster(PipelineBuilder):
 		if not self.has_service(machine, "mariadb"):
 			return
 
-		password = self.get_password("mariadb_password") if machine == self.mariadb_primary else None
-		run_stage(frappe.get_doc("Machine", machine), stages.set_up_mariadb, password)
+		mariadb = next(row for row in self.get_machine_services(machine) if row.service == "mariadb")
+		replication_password = self.get_password("mariadb_replication_password")
+		if machine == self.mariadb_primary:
+			run_stage(
+				frappe.get_doc("Machine", machine),
+				stages.set_up_mariadb_primary,
+				mariadb,
+				self.get_password("mariadb_password"),
+				replication_password,
+			)
+			return
+
+		primary_address = frappe.db.get_value("Machine", self.mariadb_primary, "address")
+		run_stage(
+			frappe.get_doc("Machine", machine),
+			stages.set_up_mariadb_replica,
+			mariadb,
+			primary_address,
+			replication_password,
+		)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def start_services(self, machine: str, weed_changed: bool) -> None:
@@ -262,12 +284,27 @@ class SeaweedFSCluster(PipelineBuilder):
 				"move_to_hdd": self.move_to_hdd,
 				"move_full_percent": f"{flt(self.move_full_percent):g}",
 				"move_quiet_for": cint(self.move_quiet_for),
+				"hdd_replication": self.hdd_replication,
 				"hdd_erasure_coding": self.hdd_erasure_coding,
 				"encode_full_percent": f"{flt(self.encode_full_percent):g}",
 				"encode_quiet_for": cint(self.encode_quiet_for),
 			},
 			is_path=True,
 		)
+
+	def set_mariadb_primary(self) -> None:
+		"""The first MariaDB machine becomes the primary; after that only a failover moves it."""
+		if self.mariadb_primary:
+			return
+
+		for row in self.services:
+			if row.service == "mariadb":
+				self.mariadb_primary = row.machine
+				return
+
+	def validate_mariadb_primary(self) -> None:
+		if self.mariadb_primary and not self.has_service(self.mariadb_primary, "mariadb"):
+			frappe.throw(_("The MariaDB primary {0} does not run MariaDB.").format(self.mariadb_primary))
 
 	def validate_replication(self) -> None:
 		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""

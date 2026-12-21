@@ -172,7 +172,7 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 
 		commands = self.cluster.admin_script.splitlines()
 
-		move = "volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent=90 -quietFor=172800s -apply"
+		move = "volume.tier.move -fromDiskType=ssd -toDiskType=hdd -fullPercent=90 -quietFor=172800s -toReplication=001 -apply"
 		self.assertEqual(commands[0], move)
 		self.assertTrue(commands[1].startswith("ec.encode"))
 
@@ -273,7 +273,7 @@ WantedBy=multi-user.target""",
 		)
 		self.assertEqual(
 			self.command(units[("filer", self.ssd)]),
-			f"ExecStart=/usr/local/bin/weed filer -ip=10.0.0.1 -port=8888 -master={masters}",
+			f"ExecStart=/usr/local/bin/weed filer -ip=10.0.0.1 -port=8888 -master={masters} -disk=ssd -defaultReplicaPlacement=001",
 		)
 		self.assertEqual(
 			self.command(units[("s3", self.ssd)]),
@@ -385,7 +385,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		ran = self.set_up(self.ssd)
 
 		self.assertEqual(
-			list(ran), ["install_seaweedfs", "set_up_mariadb", "start_services", "configure_admin"]
+			list(ran), ["install_seaweedfs", "set_up_mariadb_primary", "start_services", "configure_admin"]
 		)
 		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
@@ -517,12 +517,59 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertEqual(len(server_ids), 2)
 		self.assertNotIn("server-id = 0", server_ids)
 
-	def test_the_database_is_created_on_the_primary_only(self):
+	def test_the_primary_gets_the_database_and_the_replica_follows_it(self):
 		primary = self.set_up(self.ssd)
 		replica = self.set_up(self.ssds[1])
+		replication_password = self.cluster.get_password("mariadb_replication_password")
 
-		self.assertEqual(primary["set_up_mariadb"][1:], (self.cluster.get_password("mariadb_password"),))
-		self.assertEqual(replica["set_up_mariadb"][1:], (None,))
+		_machine, mariadb, database_password, password = primary["set_up_mariadb_primary"]
+		self.assertEqual(
+			(mariadb.machine, database_password, password),
+			(self.ssd, self.cluster.get_password("mariadb_password"), replication_password),
+		)
+		_machine, mariadb, primary_address, password = replica["set_up_mariadb_replica"]
+		self.assertEqual(
+			(mariadb.machine, primary_address, password), (self.ssds[1], "10.0.0.1", replication_password)
+		)
+		self.assertNotIn("set_up_mariadb_replica", primary)
+		self.assertNotIn("set_up_mariadb_primary", replica)
+
+	def test_the_first_mariadb_machine_becomes_the_primary(self):
+		self.add_highly_available_layout()
+		self.cluster.save()
+		self.assertEqual(self.cluster.mariadb_primary, self.ssd)
+
+		self.cluster.mariadb_primary = self.ssds[1]
+		self.cluster.save()
+		self.assertEqual(self.cluster.reload().mariadb_primary, self.ssds[1])
+
+	def test_a_primary_without_mariadb_is_refused(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_primary = self.hdd
+
+		with self.assertRaisesRegex(frappe.ValidationError, "does not run MariaDB"):
+			self.cluster.save()
+
+	def test_the_replica_follows_the_recorded_primary(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_primary = self.ssds[1]
+		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.save()
+
+		primary = self.set_up(self.ssds[1])
+		replica = self.set_up(self.ssd)
+
+		self.assertIn("set_up_mariadb_primary", primary)
+		self.assertIn("set_up_mariadb_replica", replica)
+
+	def test_only_the_replica_is_read_only(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.save()
+		path = "/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"
+
+		self.assertNotIn("read_only", self.files(self.ssd)[path][1])
+		self.assertIn("read_only = ON", self.files(self.ssds[1])[path][1])
 
 	def test_a_filer_needs_the_mariadb_host(self):
 		self.add_highly_available_layout()
@@ -546,7 +593,12 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			self.assertEqual(seen[service], set(), service)
 
 	def test_a_new_cluster_has_its_secrets(self):
-		for fieldname in ("mariadb_password", "admin_password", "s3_secret_key"):
+		for fieldname in (
+			"mariadb_password",
+			"mariadb_replication_password",
+			"admin_password",
+			"s3_secret_key",
+		):
 			self.assertEqual(len(self.cluster.get_password(fieldname)), 32)
 		self.assertEqual(len(self.cluster.s3_access_key), 20)
 
