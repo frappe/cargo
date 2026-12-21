@@ -440,14 +440,6 @@ rm -rf "/home/$BENCH_USER/.cache" "/home/$BENCH_USER/.npm"
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache
 journalctl --vacuum-size=10M > /dev/null 2>&1 || true
-<<<<<<< HEAD
-=======
-# The build ran as root over SSH, so auditd logged each build command. Each VM must start with its own empty log.
-# Stopped first, so it closes the log and writes nothing more before the snapshot. The unit refuses a manual stop.
-auditctl --signal stop
-timeout 30 sh -c 'while pgrep -x auditd > /dev/null; do sleep 1; done'
-rm -f /var/log/audit/audit.log*
->>>>>>> 67357f0 (chore: Force drop bytes from disk)
 # Lets `su - frappe` reach its user services. Quoted so the uid resolves at login, not as root here.
 cat >> "/home/$BENCH_USER/.bashrc" <<'USER_BUS'
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -481,7 +473,7 @@ fi
 swapoff "$VM_SWAP_FILE"
 rm -f "$VM_SWAP_FILE"
 
-# Deleted files, such as the audit log with the admin password, keep their blocks until overwritten.
+# Deleted files keep their blocks until overwritten.
 # Discard frees them on the zvol; without it, zeros overwrite them. dd stops when the disk is full.
 if [ "$(cat /sys/block/vda/queue/discard_max_bytes)" -gt 0 ]; then
 	fstrim /
