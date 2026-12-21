@@ -16,6 +16,7 @@ class SeaweedFSClusterMachine(Document):
 		from frappe.types import DF
 
 		disk_type: DF.Literal["ssd", "hdd"]
+		is_set_up: DF.Check
 		machine: DF.Link
 		parent: DF.Data
 		parentfield: DF.Data

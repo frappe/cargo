@@ -92,6 +92,18 @@ class SeaweedFSCluster(PipelineBuilder):
 		self.validate_services()
 		self.validate_mariadb_primary()
 
+	def on_update(self) -> None:
+		"""The admin only takes its maintenance script over its API, so a saved change is pushed to it."""
+		before = self.get_doc_before_save()
+		if self.status != "Active" or not before:
+			return
+
+		if (before.admin_script, before.maintenance_interval_minutes) != (
+			self.admin_script,
+			self.maintenance_interval_minutes,
+		):
+			self._apply_maintenance_settings.run_as_pipeline()
+
 	def before_insert(self) -> None:
 		for fieldname in (
 			"mariadb_password",
@@ -200,6 +212,8 @@ class SeaweedFSCluster(PipelineBuilder):
 			frappe.throw(_("Wait for the setup in {0} to finish.").format(running_setup))
 
 		self.status = "Setting Up"
+		for row in self.machines:
+			row.is_set_up = 0
 		self.save()
 		for row in self.machines:
 			self._set_up_machine.run_as_pipeline(row.machine)
@@ -211,7 +225,13 @@ class SeaweedFSCluster(PipelineBuilder):
 		self.set_up_mariadb(machine)
 		self.start_services(machine, weed_changed)
 		self.configure_admin(machine)
-		self.activate_once_set_up()
+		self.finish_setup(machine)
+
+	@flow
+	def _apply_maintenance_settings(self) -> None:
+		for row in self.services:
+			if row.service == "admin":
+				self.configure_admin(row.machine)
 
 	def get_running_setup(self) -> str | None:
 		"""The machine setup pipeline still queued or running, if any."""
@@ -310,13 +330,17 @@ class SeaweedFSCluster(PipelineBuilder):
 				run_stage(frappe.get_doc("Machine", machine), stages.configure_admin, service)
 
 	@task
-	def activate_once_set_up(self) -> None:
-		"""The last machine to finish setting up makes the cluster Active."""
-		if self.status != "Setting Up":
+	def finish_setup(self, machine: str) -> None:
+		"""Marks the machine set up; the last machine to finish makes the cluster Active."""
+		# Locks the cluster, so two machines finishing together each see the other's mark.
+		status = frappe.db.get_value(self.doctype, self.name, "status", for_update=True)
+		row = next(row for row in self.machines if row.machine == machine)
+		frappe.db.set_value(row.doctype, row.name, "is_set_up", 1)
+		if status != "Setting Up":
 			return
 
-		statuses = frappe.get_all("SeaweedFS Cluster Service", filters={"parent": self.name}, pluck="status")
-		if all(status == "Active" for status in statuses):
+		marks = frappe.get_all("SeaweedFS Cluster Machine", filters={"parent": self.name}, pluck="is_set_up")
+		if all(marks):
 			frappe.db.set_value(self.doctype, self.name, "status", "Active")
 
 	def get_machine_services(self, machine: str) -> list["SeaweedFSClusterService"]:

@@ -434,6 +434,26 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 		self.assertEqual(self.cluster.reload().status, "Active")
 
+	def test_running_services_alone_do_not_make_the_cluster_active(self):
+		self.add_highly_available_layout()
+		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.status = "Setting Up"
+		self.cluster.save()
+		for row in self.cluster.services:
+			frappe.db.set_value(row.doctype, row.name, "status", "Active")
+
+		with patch.object(
+			seaweedfs_cluster.SeaweedFSCluster, "configure_admin", side_effect=frappe.ValidationError
+		):
+			with self.assertRaises(frappe.ValidationError):
+				self.set_up(self.ssd)
+		for row in self.cluster.machines:
+			if row.machine != self.ssd:
+				self.set_up(row.machine)
+
+		self.assertEqual(self.cluster.reload().status, "Setting Up")
+		self.assertFalse(next(row for row in self.cluster.machines if row.machine == self.ssd).is_set_up)
+
 	def test_units_that_did_not_start_fail_the_setup(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "Could not start seaweedfs-worker.service on"):
 			self.set_up(self.hdd, failed_units=("seaweedfs-worker.service",))
@@ -723,6 +743,46 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, f"Wait for the setup in {pipeline.name}"):
 			self.cluster.set_up_cluster()
+
+	def test_set_up_cluster_again_waits_for_every_machine_again(self):
+		machine = self.add("ssd")
+		self.cluster.machines[0].is_set_up = 1
+		self.cluster.status = "Setting Up"
+		self.cluster.save()
+
+		with patch.object(BoundFlow, "run_as_pipeline"):
+			self.cluster.set_up_cluster()
+
+		self.assertEqual(self.cluster.reload().machines[0].machine, machine)
+		self.assertFalse(self.cluster.machines[0].is_set_up)
+
+	def test_a_maintenance_change_on_an_active_cluster_reaches_the_admin(self):
+		self.cluster.status = "Active"
+		self.cluster.save()
+		self.cluster.hdd_erasure_coding = 0
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.save()
+
+		run_as_pipeline.assert_called_once_with()
+
+	def test_other_changes_leave_the_admin_alone(self):
+		self.cluster.status = "Active"
+		self.cluster.save()
+		self.cluster.mariadb_host = "mariadb.internal"
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.save()
+
+		run_as_pipeline.assert_not_called()
+
+	def test_a_draft_cluster_keeps_maintenance_changes_for_its_setup(self):
+		self.cluster.hdd_erasure_coding = 0
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.save()
+
+		run_as_pipeline.assert_not_called()
 
 	def test_an_active_cluster_is_not_set_up_again(self):
 		self.cluster.status = "Active"
