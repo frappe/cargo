@@ -252,7 +252,7 @@ class DatumServer(PipelineBuilder):
 			machine.vm_id,
 			{
 				"role": TELEMETRY,
-				"datum_telemetry_token": generate_machine_token(machine.name, machine.vm_id),
+				"datum_telemetry_token": generate_machine_token(machine.name),
 			},
 		)
 		# The agent only installs once the host holds its own Datum token.

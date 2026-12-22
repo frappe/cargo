@@ -10,6 +10,7 @@ from cargo.telemetry.datum import send_to_datum
 
 MACHINE = "cargo_machine"
 CARGO = "cargo"
+CLUSTER_DOCTYPES = ("Object Storage Cluster", "SeaweedFS Cluster")
 VIRTUAL_MACHINE_KEY = "cargo:virtual_machine_name"
 
 
@@ -19,16 +20,17 @@ def get_machine_samples() -> list[dict]:
 	timestamp = datetime.now(UTC).isoformat()
 	machines = frappe.get_all(
 		"Machine",
-		filters={"status": "Running", "vm_id": ("is", "set")},
-		fields=["vm_id", "role", "reference_doctype", "reference_name"],
+		filters={"status": "Running"},
+		fields=["name", "vm_id", "role", "reference_doctype", "reference_name"],
 	)
 
 	samples = [
 		{"metric": MACHINE, "value": 1, "ts": timestamp, "labels": {"machine": get_cargo_vm(), "role": CARGO}}
 	]
 	for machine in machines:
-		labels = {"machine": machine.vm_id, "role": machine.role}
-		if machine.reference_doctype == "Object Storage Cluster":
+		# The Datum resource each machine writes as: its VM on Atlas, its own name when Generic.
+		labels = {"machine": machine.vm_id or machine.name, "role": machine.role}
+		if machine.reference_doctype in CLUSTER_DOCTYPES:
 			labels["cluster"] = machine.reference_name
 		samples.append({"metric": MACHINE, "value": 1, "ts": timestamp, "labels": labels})
 

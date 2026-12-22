@@ -110,12 +110,9 @@ def issue_datum_token(resource_id: str) -> str:
 	)
 
 
-def generate_machine_token(machine: str, virtual_machine: str | None = None) -> str:
+def generate_machine_token(machine: str) -> str:
 	"""The credential a machine trades with this Cargo for its own Datum token."""
-	claims = {"sub": machine}
-	if virtual_machine:
-		claims["virtual_machine"] = virtual_machine
-	return issue_token(MACHINE_AUDIENCE, claims)
+	return issue_token(MACHINE_AUDIENCE, {"sub": machine})
 
 
 def verify_machine_token(token: str) -> str:
@@ -134,16 +131,11 @@ def verify_machine_token(token: str) -> str:
 	except jwt.PyJWTError:
 		frappe.throw(_("Invalid machine token."), frappe.AuthenticationError)
 
-	machine = frappe.db.get_value("Machine", claims["sub"], ["status", "provider", "vm_id"], as_dict=True)
-	virtual_machine = claims.get("virtual_machine")
-	is_atlas_machine = virtual_machine and machine and machine.vm_id == virtual_machine
-	is_generic_machine = (
-		not virtual_machine and machine and machine.provider == "Generic" and not machine.vm_id
-	)
-	if not machine or machine.status != "Running" or not (is_atlas_machine or is_generic_machine):
+	machine = frappe.db.get_value("Machine", claims["sub"], ["status", "vm_id"], as_dict=True)
+	if not machine or machine.status != "Running":
 		frappe.throw(_("Invalid machine token."), frappe.AuthenticationError)
 
-	return virtual_machine or claims["sub"]
+	return machine.vm_id or claims["sub"]
 
 
 def issue_token(audience: str, claims: dict[str, Any], lifetime: int | None = None) -> str:
