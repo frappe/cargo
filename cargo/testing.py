@@ -29,6 +29,13 @@ SETTINGS = {
 	"node_offline_seconds": 120,
 	"admin_timeout_seconds": 5,
 	"history_hours": 6,
+	"minimum_master_machines": 3,
+	"minimum_filer_machines": 2,
+	"minimum_s3_machines": 2,
+	"minimum_mariadb_machines": 2,
+	"minimum_volume_machines": 2,
+	"minimum_admin_machines": 1,
+	"minimum_worker_machines": 2,
 }
 SECRETS = {
 	"atlas_token": "test-atlas-token",

@@ -1,0 +1,3 @@
+{% extends "cargo/object_storage/conf/seaweedfs/units/base.service" %}
+{#- Every master lists all masters, itself included; they elect a leader over Raft. -#}
+{% block command %}master -ip={{ address }} -port={{ port }} -mdir={{ directory }} -peers={{ masters }} -defaultReplication={{ hdd_replication }}{% endblock %}

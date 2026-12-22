@@ -1,0 +1,6 @@
+{#-
+  Applied at every admin start, over anything saved from the admin UI. Workers must not erasure
+  code: their task cannot skip ssd volumes, so encoding runs from the admin script instead.
+-#}
+[maintenance.erasure_coding]
+enabled = false

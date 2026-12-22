@@ -1,0 +1,440 @@
+# Copyright (c) 2026, Aradhya-Tripathi and contributors
+# For license information, please see license.txt
+
+import math
+import re
+from typing import TYPE_CHECKING
+
+import frappe
+from cloudtoolkit.pipeline.doctype.pipeline.decorators import flow, task
+from cloudtoolkit.pipeline.doctype.pipeline.pipeline_builder import PipelineBuilder
+from frappe import _
+from frappe.utils import cint, flt
+
+from cargo.atlas_client import host_port
+from cargo.object_storage.seaweedfs_pyinfra import stages
+from cargo.object_storage.seaweedfs_pyinfra.host import run_stage
+
+if TYPE_CHECKING:
+	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
+	from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
+		SeaweedFSClusterService,
+	)
+
+
+REPLICATION_PATTERN = re.compile(r"^\d{3}$")
+
+# Erasure coding splits a volume into 10 data and 4 parity shards and can rebuild from any 10.
+ERASURE_CODING_SHARDS = 14
+ERASURE_CODING_PARITY_SHARDS = 4
+
+# The SeaweedFS scripts and templates, relative to the cargo app.
+CONF = "object_storage/conf/seaweedfs"
+STAGE_TIMEOUT_SECONDS = 20 * 60
+# Adding a machine starts its setup at once; this is how long it waits for the key to be added.
+SSH_WAIT_SECONDS = 24 * 60 * 60
+
+SERVICE_PORTS = {
+	"master": 9333,
+	"filer": 8888,
+	"s3": 8333,
+	"volume": 8080,
+	"mariadb": 3306,
+	"admin": 23646,
+	"worker": None,
+}
+
+
+class SeaweedFSCluster(PipelineBuilder):
+	"""A SeaweedFS cluster: its machines, and the services each one runs."""
+
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		from cargo.object_storage.doctype.seaweedfs_cluster_machine.seaweedfs_cluster_machine import (
+			SeaweedFSClusterMachine,
+		)
+		from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
+			SeaweedFSClusterService,
+		)
+
+		admin_password: DF.Password | None
+		encode_full_percent: DF.Percent
+		encode_quiet_for: DF.Duration | None
+		hdd_erasure_coding: DF.Check
+		hdd_replication: DF.Data
+		machines: DF.Table[SeaweedFSClusterMachine]
+		mariadb_host: DF.Data | None
+		mariadb_password: DF.Password | None
+		mariadb_primary: DF.Link | None
+		mariadb_replication_password: DF.Password | None
+		maintenance_interval_minutes: DF.Int
+		move_full_percent: DF.Percent
+		move_quiet_for: DF.Duration | None
+		move_to_hdd: DF.Check
+		s3_access_key: DF.Data | None
+		s3_secret_key: DF.Password | None
+		seaweedfs_version: DF.Data
+		services: DF.Table[SeaweedFSClusterService]
+		ssd_replication: DF.Data
+		status: DF.Literal["Draft", "Setting Up", "Active", "Broken"]
+	# end: auto-generated types
+
+	def validate(self) -> None:
+		self.set_mariadb_primary()
+		self.validate_replication()
+		self.validate_machines()
+		self.validate_services()
+		self.validate_mariadb_primary()
+
+	def on_update(self) -> None:
+		"""The admin only takes its maintenance script over its API, so a saved change is pushed to it."""
+		before = self.get_doc_before_save()
+		if self.status != "Active" or not before:
+			return
+
+		if (before.admin_script, before.maintenance_interval_minutes) != (
+			self.admin_script,
+			self.maintenance_interval_minutes,
+		):
+			self._apply_maintenance_settings.run_as_pipeline()
+
+	def before_insert(self) -> None:
+		for fieldname in (
+			"mariadb_password",
+			"mariadb_replication_password",
+			"admin_password",
+			"s3_secret_key",
+		):
+			if not self.get(fieldname):
+				self.set(fieldname, frappe.generate_hash(length=32))
+
+		if not self.s3_access_key:
+			self.s3_access_key = frappe.generate_hash(length=20).upper()
+
+	@property
+	def minimum_machines_per_service(self) -> dict[str, int]:
+		"""Fewest machines each service runs on in an Active cluster, from Cargo Settings."""
+		settings: CargoSettings = frappe.get_cached_doc("Cargo Settings")
+		return {
+			"master": settings.minimum_master_machines,
+			"filer": settings.minimum_filer_machines,
+			"s3": settings.minimum_s3_machines,
+			"mariadb": settings.minimum_mariadb_machines,
+			"volume": settings.minimum_volume_machines,
+			"admin": settings.minimum_admin_machines,
+			"worker": settings.minimum_worker_machines,
+		}
+
+	def get_default_services(self, disk_type: str) -> list[str]:
+		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. Machines also run a
+		master, and hdd machines a worker, until Cargo Settings' minimums are met; the first ssd runs
+		the admin. Once the cluster is Active its core is fixed, so a machine only adds storage."""
+		count = {"master": 0, "admin": 0, "worker": 0}
+		for service in self.services:
+			if service.service in count:
+				count[service.service] += 1
+
+		minimum = self.minimum_machines_per_service
+		if self.status == "Active":
+			services = ["volume"]
+			if disk_type == "hdd" and count["worker"] < minimum["worker"]:
+				services.append("worker")
+			return services
+
+		# Default services on a machine based on it's disk type.
+		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
+		# Additional services we are running based on the disk type and minimum service count.
+		if count["master"] < minimum["master"]:
+			services.append("master")
+		if disk_type == "ssd" and not count["admin"]:
+			services.append("admin")
+		if disk_type == "hdd" and count["worker"] < minimum["worker"]:
+			services.append("worker")
+		return services
+
+	@frappe.whitelist()
+	def add_machine(
+		self, address: str, disk_type: str, disk_size_gb: int, volume_directories: str | None = None
+	) -> dict[str, str]:
+		"""Record a host we already run and give it the services its disk type calls for. Nothing
+		is provisioned. A Draft cluster's machines wait for Set Up Cluster; an Active cluster's start
+		setting up at once, and their setup waits until the host accepts Cargo's key."""
+		if self.status not in ("Draft", "Active"):
+			frappe.throw(_("Machines can only be added to a Draft or Active cluster."))
+
+		machine = frappe.get_doc(
+			{
+				"doctype": "Machine",
+				"provider": "Generic",
+				"reference_doctype": self.doctype,
+				"reference_name": self.name,
+				"role": disk_type,
+				"address": address,
+				"disk_size_gb": cint(disk_size_gb),
+			}
+		).insert()
+		self.append("machines", {"machine": machine.name, "disk_type": disk_type})
+		for service in self.get_default_services(disk_type):
+			self.append(
+				"services",
+				{
+					"machine": machine.name,
+					"service": service,
+					"unit": "mariadb.service" if service == "mariadb" else f"seaweedfs-{service}.service",
+					"port": SERVICE_PORTS.get(service),
+					"directory": volume_directories if service == "volume" else None,
+				},
+			)
+		self.save()
+		if self.status == "Active":
+			self._set_up_machine.run_as_pipeline(machine.name)
+
+		return {"machine": machine.name, "ssh_public_key": machine.ssh_public_key}
+
+	@frappe.whitelist()
+	def set_up_cluster(self) -> None:
+		"""Sets up every machine at once. Each one is written knowing the whole core, so masters
+		start with all their peers and no machine's lists change afterwards. Running it again while
+		Setting Up retries every machine; setup only changes what differs."""
+		if self.status not in ("Draft", "Setting Up"):
+			frappe.throw(_("Only a Draft cluster can be set up."))
+		if not self.machines:
+			frappe.throw(_("Add the cluster's machines before setting it up."))
+
+		running_setup = self.get_running_setup()
+		if running_setup:
+			frappe.throw(_("Wait for the setup in {0} to finish.").format(running_setup))
+
+		self.status = "Setting Up"
+		for row in self.machines:
+			row.is_set_up = 0
+		self.save()
+		for row in self.machines:
+			self._set_up_machine.run_as_pipeline(row.machine)
+
+	@flow
+	def _set_up_machine(self, machine: str) -> None:
+		self.wait_for_ssh(machine)
+		weed_changed = self.install_seaweedfs(machine)
+		self.set_up_mariadb(machine)
+		self.start_services(machine, weed_changed)
+		self.configure_admin(machine)
+		self.finish_setup(machine)
+
+	@flow
+	def _apply_maintenance_settings(self) -> None:
+		for row in self.services:
+			if row.service == "admin":
+				self.configure_admin(row.machine)
+
+	def get_running_setup(self) -> str | None:
+		"""The machine setup pipeline still queued or running, if any."""
+		pipelines = frappe.get_all(
+			"Pipeline",
+			filters={
+				"linked_doctype": self.doctype,
+				"linked_docname": self.name,
+				"main_method_name": "_set_up_machine",
+				"status": ("in", ["Queued", "Running"]),
+			},
+			pluck="name",
+			limit=1,
+		)
+		return pipelines[0] if pipelines else None
+
+	@task
+	def wait_for_ssh(self, machine: str) -> None:
+		"""A host only accepts Cargo once its key is in authorized_keys, which is done by hand."""
+		try:
+			frappe.get_doc("Machine", machine).ssh_client.run("true", timeout_seconds=15)
+		except Exception:
+			self.wait(_("Waiting for {0} to accept Cargo's SSH key.").format(machine), for_=SSH_WAIT_SECONDS)
+
+	def has_service(self, machine: str, service: str) -> bool:
+		return any(row.machine == machine and row.service == service for row in self.services)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def install_seaweedfs(self, machine: str) -> bool:
+		"""Whether `weed` changed, so the services restart onto it."""
+		link = run_stage(frappe.get_doc("Machine", machine), stages.install_seaweedfs, self.seaweedfs_version)
+		return link.did_change()
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def set_up_mariadb(self, machine: str) -> None:
+		if not self.has_service(machine, "mariadb"):
+			return
+
+		mariadb = next(row for row in self.get_machine_services(machine) if row.service == "mariadb")
+		replication_password = self.get_password("mariadb_replication_password")
+		if machine == self.mariadb_primary:
+			run_stage(
+				frappe.get_doc("Machine", machine),
+				stages.set_up_mariadb_primary,
+				mariadb,
+				self.get_password("mariadb_password"),
+				replication_password,
+			)
+			return
+
+		primary_status = frappe.db.get_value(
+			"SeaweedFS Cluster Service",
+			{"parent": self.name, "machine": self.mariadb_primary, "service": "mariadb"},
+			"status",
+		)
+		if primary_status != "Active":
+			self.wait(
+				_("Waiting for the MariaDB primary {0} to start.").format(self.mariadb_primary),
+				for_=SSH_WAIT_SECONDS,
+			)
+
+		primary_address = frappe.db.get_value("Machine", self.mariadb_primary, "address")
+		run_stage(
+			frappe.get_doc("Machine", machine),
+			stages.set_up_mariadb_replica,
+			mariadb,
+			primary_address,
+			replication_password,
+		)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def start_services(self, machine: str, weed_changed: bool) -> None:
+		"""Records whether each unit started and fails on any that did not."""
+		if self.has_service(machine, "filer") and not self.mariadb_host:
+			frappe.throw(_("Set the MariaDB Host before setting up a filer."))
+
+		services = self.get_machine_services(machine)
+		started = run_stage(frappe.get_doc("Machine", machine), stages.start_services, services, weed_changed)
+
+		failed_units = []
+		for service in services:
+			has_started = started[service.unit].did_succeed()
+			frappe.db.set_value(
+				service.doctype, service.name, "status", "Active" if has_started else "Failed"
+			)
+			if not has_started:
+				failed_units.append(service.unit)
+
+		if failed_units:
+			frappe.throw(_("Could not start {0} on {1}.").format(", ".join(failed_units), machine))
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def configure_admin(self, machine: str) -> None:
+		for service in self.get_machine_services(machine):
+			if service.service == "admin":
+				run_stage(frappe.get_doc("Machine", machine), stages.configure_admin, service)
+
+	@task
+	def finish_setup(self, machine: str) -> None:
+		"""Marks the machine set up; the last machine to finish makes the cluster Active."""
+		# Locks the cluster, so two machines finishing together each see the other's mark.
+		status = frappe.db.get_value(self.doctype, self.name, "status", for_update=True)
+		row = next(row for row in self.machines if row.machine == machine)
+		frappe.db.set_value(row.doctype, row.name, "is_set_up", 1)
+		if status != "Setting Up":
+			return
+
+		marks = frappe.get_all("SeaweedFS Cluster Machine", filters={"parent": self.name}, pluck="is_set_up")
+		if all(marks):
+			frappe.db.set_value(self.doctype, self.name, "status", "Active")
+
+	def get_machine_services(self, machine: str) -> list["SeaweedFSClusterService"]:
+		services = []
+		for service in self.services:
+			if service.machine == machine:
+				services.append(service)
+
+		return services
+
+	def get_endpoints(self, service: str) -> str:
+		"""host:port of every row running the service, comma separated."""
+		rows = [row for row in self.services if row.service == service]
+		addresses = dict(
+			frappe.get_all(
+				"Machine",
+				filters={"name": ("in", [row.machine for row in rows])},
+				fields=["name", "address"],
+				as_list=True,
+			)
+		)
+		return ",".join(host_port(addresses[row.machine], row.port) for row in rows)
+
+	@property
+	def admin_script(self) -> str:
+		"""The admin server's maintenance script, rendered from the cluster's knobs."""
+		# nosemgrep: frappe-ssti -- a fixed template shipped with the app.
+		return frappe.render_template(
+			f"cargo/{CONF}/admin_script.weed",
+			{
+				"move_to_hdd": self.move_to_hdd,
+				"move_full_percent": f"{flt(self.move_full_percent):g}",
+				"move_quiet_for": cint(self.move_quiet_for),
+				"hdd_replication": self.hdd_replication,
+				"hdd_erasure_coding": self.hdd_erasure_coding,
+				"encode_full_percent": f"{flt(self.encode_full_percent):g}",
+				"encode_quiet_for": cint(self.encode_quiet_for),
+			},
+			is_path=True,
+		)
+
+	def set_mariadb_primary(self) -> None:
+		"""The first MariaDB machine becomes the primary; after that only a failover moves it."""
+		if self.mariadb_primary:
+			return
+
+		for row in self.services:
+			if row.service == "mariadb":
+				self.mariadb_primary = row.machine
+				return
+
+	def validate_mariadb_primary(self) -> None:
+		if self.mariadb_primary and not self.has_service(self.mariadb_primary, "mariadb"):
+			frappe.throw(_("The MariaDB primary {0} does not run MariaDB.").format(self.mariadb_primary))
+
+	def validate_replication(self) -> None:
+		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""
+		for fieldname in ("ssd_replication", "hdd_replication"):
+			replication = self.get(fieldname) or ""
+			if not REPLICATION_PATTERN.match(replication):
+				frappe.throw(
+					_("{0} must be three digits, like 001.").format(_(self.meta.get_label(fieldname)))
+				)
+
+			if replication[:2] != "00":
+				frappe.throw(
+					_("{0} can only copy to other servers, like 001 or 002.").format(
+						_(self.meta.get_label(fieldname))
+					)
+				)
+
+	def validate_machines(self) -> None:
+		machines = [row.machine for row in self.machines]
+		duplicates = {machine for machine in machines if machines.count(machine) > 1}
+		if duplicates:
+			frappe.throw(_("Machines are listed more than once: {0}").format(", ".join(sorted(duplicates))))
+
+	def validate_services(self) -> None:
+		machines = {row.machine for row in self.machines}
+		units = set()
+		for row in self.services:
+			if row.machine not in machines:
+				frappe.throw(_("Row {0}: {1} is not a machine of this cluster.").format(row.idx, row.machine))
+
+			if (row.machine, row.unit) in units:
+				frappe.throw(
+					_("Row {0}: {1} is already listed on {2}.").format(row.idx, row.unit, row.machine)
+				)
+			units.add((row.machine, row.unit))
+
+			if row.service != "worker" and not row.port:
+				frappe.throw(_("Row {0}: {1} needs the port it listens on.").format(row.idx, row.service))
+
+
+def copies(replication: str) -> int:
+	"""Replication xyz keeps the original plus x + y + z copies."""
+	return 1 + sum(int(digit) for digit in replication)
