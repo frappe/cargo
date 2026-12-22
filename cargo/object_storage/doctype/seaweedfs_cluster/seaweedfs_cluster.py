@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 	from cargo.object_storage.doctype.seaweedfs_cluster_service.seaweedfs_cluster_service import (
 		SeaweedFSClusterService,
 	)
+	from cargo.tls.doctype.service_certificate.service_certificate import ServiceCertificate
 
 
 REPLICATION_PATTERN = re.compile(r"^\d{3}$")
@@ -412,6 +413,17 @@ class SeaweedFSCluster(PipelineBuilder):
 			certificate.certificate,
 			certificate.get_password("private_key"),
 		)
+
+	def on_certificate_renewal(self, certificate: ServiceCertificate) -> None:
+		"""Update the certificate on every nginx machine in this cluster."""
+		for service in self.services:
+			if service.service == "nginx":
+				run_stage(
+					frappe.get_doc("Machine", service.machine),
+					stages.install_nginx,
+					certificate.certificate,
+					certificate.get_password("private_key"),
+				)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def start_services(self, machine: str, weed_changed: bool) -> None:

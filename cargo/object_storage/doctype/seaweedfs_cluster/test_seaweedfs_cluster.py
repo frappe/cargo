@@ -690,6 +690,25 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertIn("proxy_pass http://10.0.0.1:8333;", config)
 		self.assertIn("proxy_set_header Host $http_host;", config)
 		self.assertIn("client_max_body_size 0;", config)
+		self.assertIn("proxy_read_timeout 600s;", config)
+		self.assertIn("proxy_send_timeout 600s;", config)
+
+	def test_certificate_renewal_updates_nginx_on_each_gateway(self):
+		self.add_highly_available_layout()
+		self.cluster.save()
+		self.add_certificate()
+		certificate = frappe.get_doc("Service Certificate", "object-storage")
+
+		with patch(f"{seaweedfs_cluster.__name__}.run_stage") as run_stage:
+			self.cluster.on_certificate_renewal(certificate)
+
+		self.assertEqual(
+			[(call.args[0].name, *call.args[1:]) for call in run_stage.call_args_list],
+			[
+				(self.ssds[0], stages.install_nginx, "CERTIFICATE", "PRIVATE KEY"),
+				(self.ssds[1], stages.install_nginx, "CERTIFICATE", "PRIVATE KEY"),
+			],
+		)
 
 	def test_nginx_gets_the_object_storage_certificate(self):
 		_machine, certificate, private_key = self.set_up(self.ssd)["install_nginx"]
