@@ -416,14 +416,21 @@ class SeaweedFSCluster(PipelineBuilder):
 
 	def on_certificate_renewal(self, certificate: ServiceCertificate) -> None:
 		"""Update the certificate on every nginx machine in this cluster."""
+		failures = []
 		for service in self.services:
 			if service.service == "nginx":
-				run_stage(
-					frappe.get_doc("Machine", service.machine),
-					stages.install_nginx,
-					certificate.certificate,
-					certificate.get_password("private_key"),
-				)
+				try:
+					run_stage(
+						frappe.get_doc("Machine", service.machine),
+						stages.install_nginx,
+						certificate.certificate,
+						certificate.get_password("private_key"),
+					)
+				except Exception as exception:
+					failures.append(exception)
+
+		if failures:
+			raise RuntimeError("The SeaweedFS certificate deployment failed.") from failures[0]
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def start_services(self, machine: str, weed_changed: bool) -> None:
