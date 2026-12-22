@@ -107,6 +107,7 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 			self.add_service(machine, "master", 9333)
 			self.add_service(machine, "filer", 8888)
 			self.add_service(machine, "s3", 8333)
+			self.add_service(machine, "nginx", 443)
 			self.add_service(machine, "mariadb", 3306)
 		self.add_service(self.ssd, "admin", 23646)
 		self.add_service(self.hdd, "master", 9333)
@@ -326,6 +327,20 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 	add_service = IntegrationTestSeaweedFSCluster.add_service
 	add_highly_available_layout = IntegrationTestSeaweedFSCluster.add_highly_available_layout
 
+	def add_certificate(self, status: str = "Active") -> None:
+		"""The object-storage certificate nginx serves, as the Garage gateways have it."""
+		frappe.db.delete("Service Certificate", {"name": "object-storage"})
+		frappe.get_doc(
+			{
+				"doctype": "Service Certificate",
+				"name": "object-storage",
+				"domains": "s3-svc.example.test\ns3-admin-svc.example.test",
+				"status": status,
+				"certificate": "CERTIFICATE",
+				"private_key": "PRIVATE KEY",
+			}
+		).insert()
+
 	def set_up(
 		self, machine: str, *, failed_units: tuple[str, ...] = (), weed_changed: bool = False
 	) -> dict[str, tuple]:
@@ -334,6 +349,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		if not self.cluster.services:
 			self.add_highly_available_layout()
 			self.cluster.save()
+		self.add_certificate()
 		ran = {}
 
 		def run_stage(machine_doc, stage, *args):
@@ -377,6 +393,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 				"/etc/seaweedfs/s3.json",
 				"/etc/seaweedfs/admin.toml",
 				"/etc/seaweedfs/admin.env",
+				"/etc/nginx/conf.d/seaweedfs.conf",
 				"/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf",
 			},
 		)
@@ -385,7 +402,14 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		ran = self.set_up(self.ssd)
 
 		self.assertEqual(
-			list(ran), ["install_seaweedfs", "start_galera_cluster", "start_services", "configure_admin"]
+			list(ran),
+			[
+				"install_seaweedfs",
+				"start_galera_cluster",
+				"install_nginx",
+				"start_services",
+				"configure_admin",
+			],
 		)
 		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
@@ -653,6 +677,48 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "a filer needs MariaDB"):
 			self.cluster.save()
 
+	def test_nginx_serves_s3_svc_over_tls_from_the_gateway_on_its_machine(self):
+		self.galera_layout()
+
+		mode, config = self.files(self.ssd)["/etc/nginx/conf.d/seaweedfs.conf"]
+
+		self.assertEqual(mode, "644")
+		self.assertIn("server_name s3-svc.example.test;", config)
+		self.assertIn("return 301 https://$host$request_uri;", config)
+		self.assertIn("ssl_certificate /etc/nginx/tls/object-storage.crt;", config)
+		self.assertIn("ssl_certificate_key /etc/nginx/tls/object-storage.key;", config)
+		self.assertIn("proxy_pass http://10.0.0.1:8333;", config)
+		self.assertIn("proxy_set_header Host $http_host;", config)
+		self.assertIn("client_max_body_size 0;", config)
+
+	def test_nginx_gets_the_object_storage_certificate(self):
+		_machine, certificate, private_key = self.set_up(self.ssd)["install_nginx"]
+
+		self.assertEqual((certificate, private_key), ("CERTIFICATE", "PRIVATE KEY"))
+
+	def test_nginx_waits_for_an_active_certificate(self):
+		self.add_highly_available_layout()
+		self.cluster.save()
+		self.add_certificate(status="Failed")
+
+		with patch(f"{seaweedfs_cluster.__name__}.run_stage") as run_stage:
+			with self.assertRaisesRegex(frappe.ValidationError, "Active object-storage certificate"):
+				self.cluster.set_up_nginx(self.ssd)
+
+		run_stage.assert_not_called()
+
+	def test_an_hdd_machine_skips_nginx(self):
+		with patch(f"{seaweedfs_cluster.__name__}.run_stage") as run_stage:
+			self.cluster.set_up_nginx(self.hdd)
+
+		run_stage.assert_not_called()
+
+	def test_nginx_without_the_gateway_on_its_machine_is_refused(self):
+		self.add_service(self.hdd, "nginx", 443)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "nginx needs the S3 gateway"):
+			self.cluster.save()
+
 	def test_a_service_sees_only_the_secrets_it_uses(self):
 		self.add_highly_available_layout()
 		secrets = {"mariadb_password", "s3_secret_key", "admin_password"}
@@ -662,7 +728,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertEqual(seen["filer"], {"mariadb_password"})
 		self.assertEqual(seen["s3"], {"s3_secret_key"})
 		self.assertEqual(seen["admin"], {"admin_password"})
-		for service in ("master", "volume", "worker", "mariadb", "arbitrator"):
+		for service in ("master", "volume", "worker", "mariadb", "arbitrator", "nginx"):
 			self.assertEqual(seen[service], set(), service)
 
 	def test_a_new_cluster_has_its_secrets(self):
@@ -702,8 +768,8 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 		self.assertEqual(
 			[self.services(machine) for machine in machines],
 			[
-				{"master", "filer", "s3", "mariadb", "volume", "admin"},
-				{"master", "filer", "s3", "mariadb", "volume"},
+				{"master", "filer", "s3", "nginx", "mariadb", "volume", "admin"},
+				{"master", "filer", "s3", "nginx", "mariadb", "volume"},
 				{"master", "volume", "worker", "arbitrator"},
 				{"volume", "worker"},
 				{"volume"},

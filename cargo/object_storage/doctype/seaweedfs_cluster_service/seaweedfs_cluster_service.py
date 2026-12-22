@@ -9,6 +9,7 @@ from frappe.model.document import Document
 
 from cargo.atlas_client import host_port
 from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import CONF, GALERA_PORT
+from cargo.object_storage.seaweedfs_pyinfra import stages
 
 if TYPE_CHECKING:
 	from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import SeaweedFSCluster
@@ -43,6 +44,9 @@ CONFIG_FILES = {
 	"mariadb": [
 		ConfigFile(path="/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", template="mariadb.cnf"),
 	],
+	"nginx": [
+		ConfigFile(path="/etc/nginx/conf.d/seaweedfs.conf", template="nginx.conf"),
+	],
 	"arbitrator": [
 		ConfigFile(path="/etc/default/garb", template="garb"),
 		ConfigFile(path="/etc/systemd/system/garb.service.d/restart.conf", template="garb-restart.conf"),
@@ -50,7 +54,7 @@ CONFIG_FILES = {
 }
 # Units the packages ship; Cargo only writes their config. Every other service runs Cargo's
 # seaweedfs-<service>.service.
-PACKAGE_UNITS = {"mariadb": "mariadb.service", "arbitrator": "garb.service"}
+PACKAGE_UNITS = {"mariadb": "mariadb.service", "arbitrator": "garb.service", "nginx": "nginx.service"}
 
 
 class SeaweedFSClusterService(Document):
@@ -70,7 +74,9 @@ class SeaweedFSClusterService(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		port: DF.Int
-		service: DF.Literal["master", "filer", "s3", "volume", "mariadb", "admin", "worker", "arbitrator"]
+		service: DF.Literal[
+			"master", "filer", "s3", "volume", "mariadb", "admin", "worker", "arbitrator", "nginx"
+		]
 		status: DF.Literal["Unknown", "Active", "Inactive", "Failed"]
 
 	# end: auto-generated types
@@ -151,4 +157,10 @@ class SeaweedFSClusterService(Document):
 			case "arbitrator":
 				context["cluster_name"] = cluster.name
 				context["galera_nodes"] = cluster.galera_nodes
+			case "nginx":
+				s3 = next(row for row in cluster.get_machine_services(self.machine) if row.service == "s3")
+				context["domain"] = cluster.s3_domain
+				context["s3_upstream"] = host_port(context["address"], s3.port)
+				context["certificate"] = stages.NGINX_CERTIFICATE
+				context["certificate_key"] = stages.NGINX_CERTIFICATE_KEY
 		return context
