@@ -26,10 +26,7 @@
   "maintenance_section",
   "maintenance_interval_minutes",
   "credentials_section",
-  "mariadb_host",
-  "mariadb_primary",
   "mariadb_password",
-  "mariadb_replication_password",
   "admin_password",
   "column_break_credentials",
   "s3_access_key",
@@ -183,30 +180,10 @@
    "label": "Credentials"
   },
   {
-   "description": "The stable name that points at the MariaDB primary; filers follow it across a failover",
-   "fieldname": "mariadb_host",
-   "fieldtype": "Data",
-   "label": "MariaDB Host"
-  },
-  {
-   "description": "The machine whose MariaDB takes writes; the others replicate it. The first MariaDB machine, until a failover moves it",
-   "fieldname": "mariadb_primary",
-   "fieldtype": "Link",
-   "label": "MariaDB Primary",
-   "options": "Machine",
-   "read_only": 1
-  },
-  {
    "description": "For the seaweedfs user on the seaweedfs database. Generated when the cluster is created",
    "fieldname": "mariadb_password",
    "fieldtype": "Password",
    "label": "MariaDB Password"
-  },
-  {
-   "description": "For the replication user the secondary MariaDB copies the primary with. Generated when the cluster is created",
-   "fieldname": "mariadb_replication_password",
-   "fieldtype": "Password",
-   "label": "MariaDB Replication Password"
   },
   {
    "description": "For the admin UI's admin user. Generated when the cluster is created",
@@ -266,7 +243,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-22 12:30:00.000000",
+ "modified": "2026-12-22 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",
