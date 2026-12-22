@@ -12,6 +12,8 @@
   "column_break_replication",
   "hdd_replication",
   "hdd_erasure_coding",
+  "uploads_on_hdd",
+  "uploads_frozen",
   "tiering_section",
   "move_to_hdd",
   "move_full_percent",
@@ -49,7 +51,7 @@
    "reqd": 1
   },
   {
-   "default": "4.56",
+   "default": "4.57",
    "description": "Release tag installed on every machine, from github.com/seaweedfs/seaweedfs/releases",
    "fieldname": "seaweedfs_version",
    "fieldtype": "Data",
@@ -86,6 +88,22 @@
    "fieldname": "hdd_erasure_coding",
    "fieldtype": "Check",
    "label": "Erasure Code HDD Volumes"
+  },
+  {
+   "default": "0",
+   "description": "New uploads go to hdd while an ssd machine is down; set by Redirect Uploads to HDD",
+   "fieldname": "uploads_on_hdd",
+   "fieldtype": "Check",
+   "label": "Uploads on HDD",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Every new upload is refused with AccessDenied; set by Freeze Uploads",
+   "fieldname": "uploads_frozen",
+   "fieldtype": "Check",
+   "label": "Uploads Frozen",
+   "read_only": 1
   },
   {
    "fieldname": "tiering_section",
@@ -248,7 +266,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-21 19:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

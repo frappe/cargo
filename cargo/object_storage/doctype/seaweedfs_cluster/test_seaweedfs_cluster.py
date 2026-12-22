@@ -833,3 +833,211 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 			self.cluster.wait_for_ssh(machine)
 
 		wait.assert_not_called()
+
+
+class IntegrationTestSeaweedFSUploadsOnHDD(IntegrationTestCase):
+	"""While an ssd machine is down, new uploads go to hdd through a filer.conf rule; nothing restarts."""
+
+	setUp = IntegrationTestSeaweedFSCluster.setUp
+	add_machine = IntegrationTestSeaweedFSCluster.add_machine
+	add_service = IntegrationTestSeaweedFSCluster.add_service
+	add_highly_available_layout = IntegrationTestSeaweedFSCluster.add_highly_available_layout
+
+	def activate(self) -> None:
+		self.add_highly_available_layout()
+		self.cluster.status = "Active"
+		self.cluster.save()
+
+	def run_task(self, task, machine: str) -> tuple:
+		"""Runs the task with pyinfra faked; the stage it ran, with the machine and arguments."""
+		ran = []
+
+		def run_stage(machine_doc, stage, *args):
+			ran.append((stage, machine_doc.name, *args))
+
+		with patch(f"{seaweedfs_cluster.__name__}.run_stage", side_effect=run_stage):
+			task(machine)
+		self.assertEqual(len(ran), 1)
+		return ran[0]
+
+	def shell_command(self, stage, *args) -> str:
+		with patch.object(stages.server, "shell") as shell:
+			stage(*args)
+		return shell.call_args.kwargs["commands"][0]
+
+	def test_redirecting_sends_new_bucket_uploads_to_hdd_with_hdd_replication(self):
+		command = self.shell_command(stages.redirect_uploads_to_hdd, "10.0.0.1:9333,10.0.0.2:9333", "001")
+
+		self.assertEqual(
+			command,
+			"echo 'fs.configure -locationPrefix=/buckets/ -disk=hdd -replication=001 -apply'"
+			" | weed shell -master=10.0.0.1:9333,10.0.0.2:9333",
+		)
+
+	def test_restoring_removes_the_rule(self):
+		command = self.shell_command(stages.restore_uploads_to_ssd, "10.0.0.1:9333")
+
+		self.assertEqual(
+			command,
+			"echo 'fs.configure -locationPrefix=/buckets/ -delete -apply' | weed shell -master=10.0.0.1:9333",
+		)
+
+	def test_an_ipv6_master_list_is_quoted(self):
+		command = self.shell_command(stages.restore_uploads_to_ssd, "[fd00::1]:9333")
+
+		self.assertTrue(command.endswith("weed shell -master='[fd00::1]:9333'"))
+
+	def test_redirecting_runs_on_the_chosen_machine_with_every_master(self):
+		self.activate()
+		self.cluster.hdd_replication = "002"
+		self.cluster.save()
+		machine = self.ssds[1]
+
+		stage, ran_on, masters, hdd_replication = self.run_task(self.cluster.send_uploads_to_hdd, machine)
+
+		self.assertIs(stage, stages.redirect_uploads_to_hdd)
+		self.assertEqual(ran_on, machine)
+		self.assertEqual(masters, self.cluster.get_endpoints("master"))
+		self.assertEqual(hdd_replication, "002")
+		self.assertTrue(self.cluster.reload().uploads_on_hdd)
+
+	def test_restoring_clears_the_mark(self):
+		self.activate()
+		self.cluster.db_set("uploads_on_hdd", 1)
+
+		stage, ran_on, masters = self.run_task(self.cluster.send_uploads_to_ssd, self.ssd)
+
+		self.assertIs(stage, stages.restore_uploads_to_ssd)
+		self.assertEqual(ran_on, self.ssd)
+		self.assertEqual(masters, self.cluster.get_endpoints("master"))
+		self.assertFalse(self.cluster.reload().uploads_on_hdd)
+
+	def test_a_failed_redirect_leaves_uploads_marked_on_ssd(self):
+		self.activate()
+
+		with (
+			patch(f"{seaweedfs_cluster.__name__}.run_stage", side_effect=Exception("weed shell failed")),
+			self.assertRaises(Exception),
+		):
+			self.cluster.send_uploads_to_hdd(self.ssd)
+
+		self.assertFalse(self.cluster.reload().uploads_on_hdd)
+
+	def test_redirecting_starts_a_pipeline_on_the_machine(self):
+		self.activate()
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.redirect_uploads_to_hdd(self.ssd)
+
+		run_as_pipeline.assert_called_once_with(self.ssd)
+
+	def test_only_an_active_cluster_is_redirected(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Only an Active cluster"):
+			self.cluster.redirect_uploads_to_hdd(self.ssd)
+
+	def test_a_redirected_cluster_is_not_redirected_again(self):
+		self.activate()
+		self.cluster.db_set("uploads_on_hdd", 1)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already go to hdd"):
+			self.cluster.redirect_uploads_to_hdd(self.ssd)
+
+	def test_a_cluster_uploading_to_ssd_is_not_restored(self):
+		self.activate()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already go to ssd"):
+			self.cluster.restore_uploads_to_ssd(self.ssd)
+
+	def test_restoring_starts_a_pipeline_on_the_machine(self):
+		self.activate()
+		self.cluster.db_set("uploads_on_hdd", 1)
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.restore_uploads_to_ssd(self.hdd)
+
+		run_as_pipeline.assert_called_once_with(self.hdd)
+
+	def test_a_machine_outside_the_cluster_is_refused(self):
+		self.activate()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "not a machine of this cluster"):
+			self.cluster.redirect_uploads_to_hdd("MACHINE-ELSEWHERE")
+
+	def test_new_clusters_install_seaweedfs_4_57(self):
+		self.assertEqual(self.cluster.seaweedfs_version, "4.57")
+
+	def test_freezing_merges_read_only_into_the_bucket_rule(self):
+		command = self.shell_command(stages.freeze_uploads, "10.0.0.1:9333")
+
+		self.assertEqual(
+			command,
+			"echo 'fs.configure -locationPrefix=/buckets/ -readOnly -apply' | weed shell -master=10.0.0.1:9333",
+		)
+
+	def test_unfreezing_lifts_read_only_and_keeps_the_rest_of_the_rule(self):
+		command = self.shell_command(stages.unfreeze_uploads, "10.0.0.1:9333")
+
+		self.assertIn("-readOnly=false -apply", command)
+		self.assertNotIn("-delete", command)
+
+	def test_freezing_marks_the_cluster_frozen(self):
+		self.activate()
+
+		stage, ran_on, masters = self.run_task(self.cluster.stop_uploads, self.ssd)
+
+		self.assertIs(stage, stages.freeze_uploads)
+		self.assertEqual(ran_on, self.ssd)
+		self.assertEqual(masters, self.cluster.get_endpoints("master"))
+		self.assertTrue(self.cluster.reload().uploads_frozen)
+
+	def test_unfreezing_clears_the_mark_and_keeps_the_redirect(self):
+		self.activate()
+		self.cluster.db_set({"uploads_frozen": 1, "uploads_on_hdd": 1})
+
+		stage, _ran_on, _masters = self.run_task(self.cluster.start_uploads, self.ssd)
+
+		self.assertIs(stage, stages.unfreeze_uploads)
+		self.cluster.reload()
+		self.assertFalse(self.cluster.uploads_frozen)
+		self.assertTrue(self.cluster.uploads_on_hdd)
+
+	def test_freezing_starts_a_pipeline_on_the_machine(self):
+		self.activate()
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.freeze_uploads(self.ssd)
+
+		run_as_pipeline.assert_called_once_with(self.ssd)
+
+	def test_only_an_active_cluster_is_frozen(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Only an Active cluster"):
+			self.cluster.freeze_uploads(self.ssd)
+
+	def test_a_frozen_cluster_is_not_frozen_again(self):
+		self.activate()
+		self.cluster.db_set("uploads_frozen", 1)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already frozen"):
+			self.cluster.freeze_uploads(self.ssd)
+
+	def test_a_cluster_that_is_not_frozen_is_not_unfrozen(self):
+		self.activate()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "not frozen"):
+			self.cluster.unfreeze_uploads(self.ssd)
+
+	def test_a_frozen_cluster_can_still_be_redirected(self):
+		self.activate()
+		self.cluster.db_set("uploads_frozen", 1)
+
+		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
+			self.cluster.redirect_uploads_to_hdd(self.ssd)
+
+		run_as_pipeline.assert_called_once_with(self.ssd)
+
+	def test_restoring_waits_for_unfreezing(self):
+		self.activate()
+		self.cluster.db_set({"uploads_frozen": 1, "uploads_on_hdd": 1})
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Unfreeze uploads first"):
+			self.cluster.restore_uploads_to_ssd(self.ssd)
