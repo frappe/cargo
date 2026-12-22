@@ -17,6 +17,7 @@ from cargo.atlas_client import AtlasClient
 if typing.TYPE_CHECKING:
 	from cargo.cargo.doctype.cargo_settings.cargo_settings import CargoSettings
 	from cargo.nginx import Nginx
+	from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import SeaweedFSCluster
 
 RENEW_WITHIN_DAYS = 30
 
@@ -64,11 +65,26 @@ class ServiceCertificate(Document):
 
 		frappe.throw(_("No service serves the {0} certificate.").format(self.name))
 
+	@property
+	def seaweedfs_cluster(self) -> SeaweedFSCluster | None:
+		if self.name != "object-storage":
+			return None
+
+		cluster = frappe.db.get_value("SeaweedFS Cluster", {"status": "Active"})
+		return frappe.get_doc("SeaweedFS Cluster", cluster) if cluster else None
+
 	def renew(self) -> None:
 		"""Re-issue, then put it on every machine of its Active service."""
-		if proxy := self.proxy:
-			self.issue()
+		proxy = self.proxy
+		seaweedfs_cluster = self.seaweedfs_cluster
+		if not proxy and not seaweedfs_cluster:
+			return
+
+		self.issue()
+		if proxy:
 			proxy.add_certificate_to_machines(self)
+		if seaweedfs_cluster:
+			seaweedfs_cluster.on_certificate_renewal(self)
 
 	def issue(self) -> None:
 		"""Issue over dns-01, with the challenge records set through Atlas. A failure is kept as Failed and
