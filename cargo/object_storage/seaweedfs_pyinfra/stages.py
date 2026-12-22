@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 	)
 
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+VECTOR_VERSION = "0.59.0"
+VECTOR_SHA256 = {
+	"amd64": "1dd9f52bda25d2364ab04d496a3b7edbc775b1a3cd02d9985eb81f3c174a245f",
+	"arm64": "5779afdc9abf08373c09b6656c933c8e1da34926c9b646cd80e76d96d7d64133",
+}
 ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
 GRASTATE = "/var/lib/mysql/grastate.dat"
@@ -62,6 +67,26 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	server.shell(name=f"Unpack SeaweedFS {version}", commands=[unpack])
 	return files.link(
 		name="Point /usr/local/bin/weed at it", path="/usr/local/bin/weed", target=f"{release}/weed"
+	)
+
+
+def install_vector() -> None:
+	architecture = ARCHITECTURES[host.get_fact(Arch)]
+	package = f"vector_{VECTOR_VERSION}-1_{architecture}.deb"
+	package_path = f"/var/cache/cargo/{package}"
+	files.directory(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
+	files.download(
+		name=f"Download Vector {VECTOR_VERSION}",
+		src=f"https://github.com/vectordotdev/vector/releases/download/v{VECTOR_VERSION}/{package}",
+		dest=package_path,
+		sha256sum=VECTOR_SHA256[architecture],
+	)
+	apt.deb(src=package_path, present=True)
+	systemd.service(
+		name="Leave Vector inactive until Datum authentication is configured",
+		service="vector.service",
+		running=False,
+		enabled=False,
 	)
 
 

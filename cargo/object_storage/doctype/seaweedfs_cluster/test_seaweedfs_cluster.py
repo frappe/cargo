@@ -256,7 +256,7 @@ After=network-online.target
 [Service]
 User=seaweedfs
 Group=seaweedfs
-ExecStart=/usr/local/bin/weed master -ip=10.0.0.1 -port=9333 -mdir=/var/lib/seaweedfs/master -peers=10.0.0.1:9333,10.0.0.3:9333,10.0.0.2:9333 -defaultReplication=001
+ExecStart=/usr/local/bin/weed master -ip=10.0.0.1 -port=9333 -mdir=/var/lib/seaweedfs/master -peers=10.0.0.1:9333,10.0.0.3:9333,10.0.0.2:9333 -defaultReplication=001 -metricsPort=9324 -metricsIp=10.0.0.1
 Restart=always
 RestartSec=5
 LimitNOFILE=1048576
@@ -271,24 +271,39 @@ WantedBy=multi-user.target""",
 
 		self.assertEqual(
 			self.command(units[("volume", self.hdd)]),
-			f"ExecStart=/usr/local/bin/weed volume -ip=10.0.0.2 -port=8080 -dir=/var/lib/seaweedfs/volume -disk=hdd -master={masters} -max=0 -index=leveldb",
+			f"ExecStart=/usr/local/bin/weed volume -ip=10.0.0.2 -port=8080 -dir=/var/lib/seaweedfs/volume -disk=hdd -master={masters} -max=0 -index=leveldb -metricsPort=9325 -metricsIp=10.0.0.2",
 		)
 		self.assertEqual(
 			self.command(units[("filer", self.ssd)]),
-			f"ExecStart=/usr/local/bin/weed filer -ip=10.0.0.1 -port=8888 -master={masters} -disk=ssd -defaultReplicaPlacement=001",
+			f"ExecStart=/usr/local/bin/weed filer -ip=10.0.0.1 -port=8888 -master={masters} -disk=ssd -defaultReplicaPlacement=001 -metricsPort=9326 -metricsIp=10.0.0.1",
 		)
 		self.assertEqual(
 			self.command(units[("s3", self.ssd)]),
-			"ExecStart=/usr/local/bin/weed s3 -ip.bind=10.0.0.1 -port=8333 -filer=10.0.0.1:8888,10.0.0.3:8888 -config=/etc/seaweedfs/s3.json",
+			"ExecStart=/usr/local/bin/weed s3 -ip.bind=10.0.0.1 -port=8333 -filer=10.0.0.1:8888,10.0.0.3:8888 -config=/etc/seaweedfs/s3.json -metricsPort=9327 -metricsIp=10.0.0.1",
 		)
 		self.assertEqual(
 			self.command(units[("admin", self.ssd)]),
-			f"ExecStart=/usr/local/bin/weed admin -ip=10.0.0.1 -port=23646 -master={masters} -dataDir=/var/lib/seaweedfs/admin -adminPassword=${{ADMIN_PASSWORD}}",
+			f"ExecStart=/usr/local/bin/weed admin -ip=10.0.0.1 -port=23646 -master={masters} -dataDir=/var/lib/seaweedfs/admin -adminPassword=${{ADMIN_PASSWORD}} -metricsPort=9329 -metricsIp=10.0.0.1",
 		)
 		self.assertEqual(
 			self.command(units[("worker", self.hdd)]),
-			"ExecStart=/usr/local/bin/weed worker -admin=10.0.0.1:23646 -workingDir=/var/lib/seaweedfs/worker",
+			"ExecStart=/usr/local/bin/weed worker -admin=10.0.0.1:23646 -workingDir=/var/lib/seaweedfs/worker -metricsPort=9328 -metricsIp=10.0.0.2",
 		)
+
+	def test_each_weed_service_exposes_metrics_on_its_own_mesh_port(self):
+		units = self.units()
+
+		for service, machine, address, port in (
+			("master", self.ssd, "10.0.0.1", 9324),
+			("volume", self.hdd, "10.0.0.2", 9325),
+			("filer", self.ssd, "10.0.0.1", 9326),
+			("s3", self.ssd, "10.0.0.1", 9327),
+			("worker", self.hdd, "10.0.0.2", 9328),
+			("admin", self.ssd, "10.0.0.1", 9329),
+		):
+			command = self.command(units[(service, machine)])
+			self.assertIn(f"-metricsPort={port}", command)
+			self.assertIn(f"-metricsIp={address}", command)
 
 	def test_an_ipv6_address_is_bracketed_where_a_port_follows(self):
 		self.add_highly_available_layout()
@@ -405,6 +420,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			list(ran),
 			[
 				"install_seaweedfs",
+				"install_vector",
 				"start_galera_cluster",
 				"install_nginx",
 				"start_services",
@@ -417,7 +433,9 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 	def test_an_hdd_machine_runs_only_the_arbitrator_of_galera(self):
 		ran = self.set_up(self.hdd)
 
-		self.assertEqual(list(ran), ["install_seaweedfs", "install_arbitrator", "start_services"])
+		self.assertEqual(
+			list(ran), ["install_seaweedfs", "install_vector", "install_arbitrator", "start_services"]
+		)
 		_machine_doc, services, _weed_changed = ran["start_services"]
 		self.assertEqual(
 			[service.unit for service in services],
@@ -435,7 +453,35 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 		ran = self.set_up(self.hdds[1])
 
-		self.assertEqual(list(ran), ["install_seaweedfs", "start_services"])
+		self.assertEqual(list(ran), ["install_seaweedfs", "install_vector", "start_services"])
+
+	def test_vector_is_installed_but_left_inactive_without_datum_credentials(self):
+		with (
+			patch.object(stages, "host") as host,
+			patch.object(stages.files, "directory") as directory,
+			patch.object(stages.files, "download") as download,
+			patch.object(stages.apt, "deb") as install,
+			patch.object(stages.systemd, "service") as service,
+		):
+			host.get_fact.return_value = "x86_64"
+			stages.install_vector()
+
+		directory.assert_called_once_with(
+			name="Create Cargo's package cache", path="/var/cache/cargo", mode="755"
+		)
+		download.assert_called_once_with(
+			name="Download Vector 0.59.0",
+			src="https://github.com/vectordotdev/vector/releases/download/v0.59.0/vector_0.59.0-1_amd64.deb",
+			dest="/var/cache/cargo/vector_0.59.0-1_amd64.deb",
+			sha256sum="1dd9f52bda25d2364ab04d496a3b7edbc775b1a3cd02d9985eb81f3c174a245f",
+		)
+		install.assert_called_once_with(src="/var/cache/cargo/vector_0.59.0-1_amd64.deb", present=True)
+		service.assert_called_once_with(
+			name="Leave Vector inactive until Datum authentication is configured",
+			service="vector.service",
+			running=False,
+			enabled=False,
+		)
 
 	def test_the_admin_is_loaded_with_the_cluster_script(self):
 		_machine_doc, admin = self.set_up(self.ssd)["configure_admin"]

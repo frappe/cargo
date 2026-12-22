@@ -55,6 +55,14 @@ CONFIG_FILES = {
 # Units the packages ship; Cargo only writes their config. Every other service runs Cargo's
 # seaweedfs-<service>.service.
 PACKAGE_UNITS = {"mariadb": "mariadb.service", "arbitrator": "garb.service", "nginx": "nginx.service"}
+METRICS_PORTS = {
+	"master": 9324,
+	"volume": 9325,
+	"filer": 9326,
+	"s3": 9327,
+	"worker": 9328,
+	"admin": 9329,
+}
 
 
 class SeaweedFSClusterService(Document):
@@ -123,6 +131,7 @@ class SeaweedFSClusterService(Document):
 			"address": frappe.db.get_value("Machine", self.machine, "address"),
 			"port": self.port,
 			"directory": ",".join(self.directories),
+			"metrics_port": METRICS_PORTS.get(self.service),
 		}
 		match self.service:
 			case "master":

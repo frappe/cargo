@@ -10,7 +10,7 @@ After=network-online.target
 [Service]
 User=seaweedfs
 Group=seaweedfs
-{% block service %}{% endblock %}ExecStart={{ weed }} {% block command required %}{% endblock %}
+{% block service %}{% endblock %}ExecStart={{ weed }} {% block command required %}{% endblock %} -metricsPort={{ metrics_port }} -metricsIp={{ address }}
 Restart=always
 RestartSec=5
 LimitNOFILE=1048576
