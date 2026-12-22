@@ -78,8 +78,10 @@ class IntegrationTestIssuer(IntegrationTestCase):
 			with self.assertRaises(ConnectionError):
 				get_merged_jwks()
 
-	def verify(self, token: str, status: str = "Running", vm_id: str = "vm-storage") -> str:
-		machine = frappe._dict(status=status, vm_id=vm_id)
+	def verify(
+		self, token: str, status: str = "Running", vm_id: str = "vm-storage", provider: str = "Atlas"
+	) -> str:
+		machine = frappe._dict(status=status, vm_id=vm_id, provider=provider)
 		with patch("cargo.issuer.frappe.db.get_value", return_value=machine):
 			return verify_machine_token(token)
 
@@ -95,6 +97,15 @@ class IntegrationTestIssuer(IntegrationTestCase):
 	def test_a_token_for_another_virtual_machine_is_refused(self):
 		with self.assertRaises(frappe.AuthenticationError):
 			self.verify(generate_machine_token("OSC-0001-storage-0001", "vm-other"))
+
+	def test_a_running_generic_machine_gets_its_own_machine_name(self):
+		token = generate_machine_token("SWC-0001-hdd-0001")
+
+		self.assertEqual(self.verify(token, vm_id=None, provider="Generic"), "SWC-0001-hdd-0001")
+
+	def test_a_generic_machine_token_cannot_authenticate_an_atlas_machine(self):
+		with self.assertRaises(frappe.AuthenticationError):
+			self.verify(generate_machine_token("SWC-0001-hdd-0001"))
 
 	def test_a_datum_token_is_not_a_machine_token(self):
 		with self.assertRaises(frappe.AuthenticationError):

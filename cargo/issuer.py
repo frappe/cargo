@@ -110,14 +110,16 @@ def issue_datum_token(resource_id: str) -> str:
 	)
 
 
-def generate_machine_token(machine: str, virtual_machine: str) -> str:
-	"""The credential a machine trades with this Cargo for its own Datum token. It has no expiry: it
-	stays in the machine's metadata, and Cargo refuses it once the Machine is not Running."""
-	return issue_token(MACHINE_AUDIENCE, {"sub": machine, "virtual_machine": virtual_machine})
+def generate_machine_token(machine: str, virtual_machine: str | None = None) -> str:
+	"""The credential a machine trades with this Cargo for its own Datum token."""
+	claims = {"sub": machine}
+	if virtual_machine:
+		claims["virtual_machine"] = virtual_machine
+	return issue_token(MACHINE_AUDIENCE, claims)
 
 
 def verify_machine_token(token: str) -> str:
-	"""The Atlas Virtual Machine of the Running Machine that this machine token names."""
+	"""The Datum resource of the Running Machine that this machine token names."""
 	key, _key_id = get_signing_key()
 	region_id = frappe.get_cached_doc(SETTINGS).region_id
 	try:
@@ -132,16 +134,16 @@ def verify_machine_token(token: str) -> str:
 	except jwt.PyJWTError:
 		frappe.throw(_("Invalid machine token."), frappe.AuthenticationError)
 
-	machine = frappe.db.get_value("Machine", claims["sub"], ["status", "vm_id"], as_dict=True)
-	if (
-		not machine
-		or machine.status != "Running"
-		or not machine.vm_id
-		or machine.vm_id != claims.get("virtual_machine")
-	):
+	machine = frappe.db.get_value("Machine", claims["sub"], ["status", "provider", "vm_id"], as_dict=True)
+	virtual_machine = claims.get("virtual_machine")
+	is_atlas_machine = virtual_machine and machine and machine.vm_id == virtual_machine
+	is_generic_machine = (
+		not virtual_machine and machine and machine.provider == "Generic" and not machine.vm_id
+	)
+	if not machine or machine.status != "Running" or not (is_atlas_machine or is_generic_machine):
 		frappe.throw(_("Invalid machine token."), frappe.AuthenticationError)
 
-	return machine.vm_id
+	return virtual_machine or claims["sub"]
 
 
 def issue_token(audience: str, claims: dict[str, Any], lifetime: int | None = None) -> str:

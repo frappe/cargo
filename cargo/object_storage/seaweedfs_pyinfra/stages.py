@@ -4,12 +4,14 @@ machine through `host.run_stage`, as its own pipeline task."""
 import io
 import json
 import shlex
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from pyinfra import host
 from pyinfra.api.operation import OperationMeta
 from pyinfra.facts.server import Arch
+from pyinfra.facts.systemd import SystemdEnabled
 from pyinfra.operations import apt, files, mysql, server, systemd
 
 from cargo.atlas_client import host_port
@@ -25,6 +27,7 @@ VECTOR_SHA256 = {
 	"amd64": "1dd9f52bda25d2364ab04d496a3b7edbc775b1a3cd02d9985eb81f3c174a245f",
 	"arm64": "5779afdc9abf08373c09b6656c933c8e1da34926c9b646cd80e76d96d7d64133",
 }
+VECTOR_FILES = Path(__file__).parents[1] / "conf" / "seaweedfs" / "vector"
 ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
 GRASTATE = "/var/lib/mysql/grastate.dat"
@@ -70,8 +73,12 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	)
 
 
-def install_vector() -> None:
+def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> None:
 	architecture = ARCHITECTURES[host.get_fact(Arch)]
+	# Enabled, not active: a configured Vector that is crash-looping must not be disabled by a rerun.
+	vector_was_enabled = host.get_fact(SystemdEnabled, services=["vector.service"]).get(
+		"vector.service", False
+	)
 	package = f"vector_{VECTOR_VERSION}-1_{architecture}.deb"
 	package_path = f"/var/cache/cargo/{package}"
 	files.directory(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
@@ -82,11 +89,50 @@ def install_vector() -> None:
 		sha256sum=VECTOR_SHA256[architecture],
 	)
 	apt.deb(src=package_path, present=True)
+	files.directory(name="Create Vector's configuration directory", path="/etc/vector", mode="755")
+	files.put(
+		name="Write this machine's Cargo token",
+		src=io.StringIO(f"{machine_token}\n"),
+		dest="/etc/vector/cargo-machine-token",
+		mode="600",
+	)
+	files.put(
+		name="Write the Datum refresh endpoints",
+		src=io.StringIO(f"CARGO_URL={cargo_url.rstrip('/')}\nDATUM_ENDPOINT={datum_endpoint.rstrip('/')}\n"),
+		dest="/etc/vector/datum-refresh.env",
+		mode="600",
+	)
+	for source, destination, mode in (
+		("datum-refresh", "/usr/local/bin/datum-refresh", "755"),
+		("datum-refresh.service", "/etc/systemd/system/datum-refresh.service", "644"),
+		("datum-refresh.timer", "/etc/systemd/system/datum-refresh.timer", "644"),
+	):
+		files.put(
+			name=f"Install {source}",
+			src=str(VECTOR_FILES / source),
+			dest=destination,
+			mode=mode,
+		)
+	if not vector_was_enabled:
+		systemd.service(
+			name="Leave Vector inactive until Datum authentication is configured",
+			service="vector.service",
+			running=False,
+			enabled=False,
+		)
 	systemd.service(
-		name="Leave Vector inactive until Datum authentication is configured",
-		service="vector.service",
-		running=False,
+		name="Fetch the first Datum token",
+		service="datum-refresh.service",
+		running=True,
 		enabled=False,
+		daemon_reload=True,
+	)
+	systemd.service(
+		name="Renew the Datum token daily",
+		service="datum-refresh.timer",
+		running=True,
+		enabled=True,
+		daemon_reload=True,
 	)
 
 
