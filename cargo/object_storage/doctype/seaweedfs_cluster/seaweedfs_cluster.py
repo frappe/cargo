@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from cargo.atlas_client import host_port
+from cargo.issuer import generate_machine_token
 from cargo.object_storage.doctype.object_storage_cluster.proxy import S3_SITE_NAME, Proxy
 from cargo.object_storage.seaweedfs_pyinfra import stages
 from cargo.object_storage.seaweedfs_pyinfra.host import run_stage
@@ -349,10 +350,14 @@ class SeaweedFSCluster(PipelineBuilder):
 	@task
 	def wait_for_ssh(self, machine: str) -> None:
 		"""A host only accepts Cargo once its key is in authorized_keys, which is done by hand."""
+		machine_doc = frappe.get_doc("Machine", machine)
 		try:
-			frappe.get_doc("Machine", machine).ssh_client.run("true", timeout_seconds=15)
+			machine_doc.ssh_client.run("true", timeout_seconds=15)
 		except Exception:
 			self.wait(_("Waiting for {0} to accept Cargo's SSH key.").format(machine), for_=SSH_WAIT_SECONDS)
+			return
+		if machine_doc.status != "Running":
+			machine_doc.record("Running")
 
 	def has_service(self, machine: str, service: str) -> bool:
 		return any(row.machine == machine and row.service == service for row in self.services)
@@ -365,7 +370,17 @@ class SeaweedFSCluster(PipelineBuilder):
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def install_vector(self, machine: str) -> None:
-		run_stage(frappe.get_doc("Machine", machine), stages.install_vector)
+		machine_doc = frappe.get_doc("Machine", machine)
+		machine_token = generate_machine_token(machine)
+		settings: CargoSettings = frappe.get_cached_doc("Cargo Settings")
+		datum_endpoint = frappe.get_single("Datum Server").service_endpoint
+		run_stage(
+			machine_doc,
+			stages.install_vector,
+			machine_token,
+			settings.cargo_url,
+			datum_endpoint,
+		)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def set_up_mariadb(self, machine: str) -> None:

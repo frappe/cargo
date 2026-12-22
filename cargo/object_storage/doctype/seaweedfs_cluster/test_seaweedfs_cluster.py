@@ -382,6 +382,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		with (
 			patch.object(SSHClient, "run", return_value=SSHResult(output="", exit_code=0)),
 			patch(f"{seaweedfs_cluster.__name__}.run_stage", side_effect=run_stage),
+			patch(f"{seaweedfs_cluster.__name__}.generate_machine_token", return_value="machine-token"),
 		):
 			self.cluster._set_up_machine(machine)
 		return ran
@@ -429,6 +430,10 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		)
 		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
+		self.assertEqual(
+			ran["install_vector"][1:],
+			("machine-token", "http://cargo.test", "http://internal-telemetry-svc.example.test"),
+		)
 
 	def test_an_hdd_machine_runs_only_the_arbitrator_of_galera(self):
 		ran = self.set_up(self.hdd)
@@ -455,19 +460,21 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 		self.assertEqual(list(ran), ["install_seaweedfs", "install_vector", "start_services"])
 
-	def test_vector_is_installed_but_left_inactive_without_datum_credentials(self):
+	def test_vector_and_its_token_refresh_timer_are_installed(self):
 		with (
 			patch.object(stages, "host") as host,
 			patch.object(stages.files, "directory") as directory,
 			patch.object(stages.files, "download") as download,
+			patch.object(stages.files, "put") as put,
 			patch.object(stages.apt, "deb") as install,
 			patch.object(stages.systemd, "service") as service,
 		):
-			host.get_fact.return_value = "x86_64"
-			stages.install_vector()
+			host.get_fact.side_effect = ["x86_64", {"vector.service": False}]
+			stages.install_vector("unique-seaweedfs-token", "https://cargo.test", "http://datum.test")
 
-		directory.assert_called_once_with(
-			name="Create Cargo's package cache", path="/var/cache/cargo", mode="755"
+		directory.assert_any_call(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
+		directory.assert_any_call(
+			name="Create Vector's configuration directory", path="/etc/vector", mode="755"
 		)
 		download.assert_called_once_with(
 			name="Download Vector 0.59.0",
@@ -476,11 +483,85 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			sha256sum="1dd9f52bda25d2364ab04d496a3b7edbc775b1a3cd02d9985eb81f3c174a245f",
 		)
 		install.assert_called_once_with(src="/var/cache/cargo/vector_0.59.0-1_amd64.deb", present=True)
-		service.assert_called_once_with(
-			name="Leave Vector inactive until Datum authentication is configured",
-			service="vector.service",
-			running=False,
-			enabled=False,
+		written = {call.kwargs["dest"]: call.kwargs for call in put.call_args_list}
+		self.assertEqual(
+			written["/etc/vector/cargo-machine-token"]["src"].getvalue(), "unique-seaweedfs-token\n"
+		)
+		self.assertEqual(written["/etc/vector/cargo-machine-token"]["mode"], "600")
+		self.assertIn(
+			"CARGO_URL=https://cargo.test", written["/etc/vector/datum-refresh.env"]["src"].getvalue()
+		)
+		self.assertIn(
+			"DATUM_ENDPOINT=http://datum.test", written["/etc/vector/datum-refresh.env"]["src"].getvalue()
+		)
+		self.assertEqual(
+			[call.kwargs for call in service.call_args_list],
+			[
+				{
+					"name": "Leave Vector inactive until Datum authentication is configured",
+					"service": "vector.service",
+					"running": False,
+					"enabled": False,
+				},
+				{
+					"name": "Fetch the first Datum token",
+					"service": "datum-refresh.service",
+					"running": True,
+					"enabled": False,
+					"daemon_reload": True,
+				},
+				{
+					"name": "Renew the Datum token daily",
+					"service": "datum-refresh.timer",
+					"running": True,
+					"enabled": True,
+					"daemon_reload": True,
+				},
+			],
+		)
+
+	def test_reinstalling_the_timer_keeps_an_enabled_vector_running(self):
+		with (
+			patch.object(stages, "host") as host,
+			patch.object(stages.files, "directory"),
+			patch.object(stages.files, "download"),
+			patch.object(stages.files, "put"),
+			patch.object(stages.apt, "deb"),
+			patch.object(stages.systemd, "service") as service,
+		):
+			host.get_fact.side_effect = ["x86_64", {"vector.service": True}]
+			stages.install_vector("machine-token", "https://cargo.test", "http://datum.test")
+
+		self.assertNotIn("vector.service", [call.kwargs["service"] for call in service.call_args_list])
+
+	def test_each_machine_gets_its_own_token_and_refresh_timer(self):
+		module = seaweedfs_cluster.__name__
+		with (
+			patch(f"{module}.run_stage") as run_stage,
+			patch(
+				f"{module}.generate_machine_token", side_effect=lambda machine: f"token-for-{machine}"
+			) as generate,
+		):
+			self.cluster.install_vector(self.ssd)
+			self.cluster.install_vector(self.hdd)
+
+		self.assertEqual([call.args for call in generate.call_args_list], [(self.ssd,), (self.hdd,)])
+		self.assertEqual(
+			[call.args[1:] for call in run_stage.call_args_list],
+			[
+				(
+					stages.install_vector,
+					f"token-for-{self.ssd}",
+					"http://cargo.test",
+					"http://internal-telemetry-svc.example.test",
+				),
+				(
+					stages.install_vector,
+					f"token-for-{self.hdd}",
+					"http://cargo.test",
+					"http://internal-telemetry-svc.example.test",
+				),
+			],
 		)
 
 	def test_the_admin_is_loaded_with_the_cluster_script(self):
@@ -1002,6 +1083,7 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 			self.cluster.wait_for_ssh(machine)
 
 		wait.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Machine", machine, "status"), "Running")
 
 
 class IntegrationTestSeaweedFSUploadsOnHDD(IntegrationTestCase):
