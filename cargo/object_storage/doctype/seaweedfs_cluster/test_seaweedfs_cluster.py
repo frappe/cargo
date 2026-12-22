@@ -45,14 +45,14 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.append("machines", {"machine": machine.name, "disk_type": disk_type})
 		return machine.name
 
-	def add_service(self, machine: str, service: str, unit: str, port: int = 8080):
-		self.cluster.append("services", {"machine": machine, "service": service, "unit": unit, "port": port})
+	def add_service(self, machine: str, service: str, port: int = 8080):
+		self.cluster.append("services", {"machine": machine, "service": service, "port": port})
 
 	def test_a_layout_of_ssd_and_hdd_services_saves(self):
-		self.add_service(self.ssd, "master", "seaweedfs-master.service", 9333)
-		self.add_service(self.ssd, "filer", "seaweedfs-filer.service", 8888)
-		self.add_service(self.ssd, "mariadb", "mariadb.service", 3306)
-		self.add_service(self.hdd, "volume", "seaweedfs-volume.service", 8080)
+		self.add_service(self.ssd, "master", 9333)
+		self.add_service(self.ssd, "filer", 8888)
+		self.add_service(self.ssd, "mariadb", 3306)
+		self.add_service(self.hdd, "volume", 8080)
 		self.cluster.save()
 
 		services = {(row.machine, row.service) for row in self.cluster.reload().services}
@@ -82,21 +82,21 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 	def test_a_service_on_a_machine_outside_the_cluster_is_refused(self):
 		outsider = self.add_machine("ssd")
 		self.cluster.machines.pop()
-		self.add_service(outsider, "master", "seaweedfs-master.service")
+		self.add_service(outsider, "master")
 
 		with self.assertRaisesRegex(frappe.ValidationError, "not a machine of this cluster"):
 			self.cluster.save()
 
 	def test_the_same_unit_twice_on_one_machine_is_refused(self):
-		self.add_service(self.hdd, "volume", "seaweedfs-volume.service")
-		self.add_service(self.hdd, "volume", "seaweedfs-volume.service")
+		self.add_service(self.hdd, "volume")
+		self.add_service(self.hdd, "volume")
 
 		with self.assertRaisesRegex(frappe.ValidationError, "already listed"):
 			self.cluster.save()
 
 	def test_the_same_unit_on_two_machines_saves(self):
-		self.add_service(self.ssd, "s3", "seaweedfs-s3.service", 8333)
-		self.add_service(self.hdd, "s3", "seaweedfs-s3.service", 8333)
+		self.add_service(self.ssd, "s3", 8333)
+		self.add_service(self.hdd, "s3", 8333)
 
 		self.cluster.save()
 
@@ -104,16 +104,17 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		ssd = self.add_machine("ssd")
 		self.hdds = [self.hdd] + [self.add_machine("hdd") for _ in range(3)]
 		for machine in (self.ssd, ssd):
-			self.add_service(machine, "master", "seaweedfs-master.service", 9333)
-			self.add_service(machine, "filer", "seaweedfs-filer.service", 8888)
-			self.add_service(machine, "s3", "seaweedfs-s3.service", 8333)
-			self.add_service(machine, "mariadb", "mariadb.service", 3306)
-		self.add_service(self.ssd, "admin", "seaweedfs-admin.service", 23646)
-		self.add_service(self.hdd, "master", "seaweedfs-master.service", 9333)
+			self.add_service(machine, "master", 9333)
+			self.add_service(machine, "filer", 8888)
+			self.add_service(machine, "s3", 8333)
+			self.add_service(machine, "mariadb", 3306)
+		self.add_service(self.ssd, "admin", 23646)
+		self.add_service(self.hdd, "master", 9333)
+		self.add_service(self.hdd, "arbitrator", 4567)
 		for machine in self.hdds:
-			self.add_service(machine, "volume", "seaweedfs-volume.service", 8080)
+			self.add_service(machine, "volume", 8080)
 		for machine in self.hdds[:2]:
-			self.add_service(machine, "worker", "seaweedfs-worker.service")
+			self.add_service(machine, "worker")
 		self.ssds = [self.ssd, ssd]
 
 	def test_an_active_cluster_that_survives_losing_a_machine_saves(self):
@@ -123,7 +124,7 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		self.cluster.save()
 
 	def test_a_draft_cluster_can_be_built_one_service_at_a_time(self):
-		self.add_service(self.ssd, "master", "seaweedfs-master.service", 9333)
+		self.add_service(self.ssd, "master", 9333)
 
 		self.cluster.save()
 
@@ -235,7 +236,7 @@ class IntegrationTestSeaweedFSCluster(IntegrationTestCase):
 		return {
 			(row.service, row.machine): render_unit(row)
 			for row in self.cluster.services
-			if row.service != "mariadb"
+			if not row.is_packaged
 		}
 
 	def command(self, unit: str) -> str:
@@ -307,11 +308,11 @@ WantedBy=multi-user.target""",
 		self.add_highly_available_layout()
 		mariadb = next(row for row in self.cluster.services if row.service == "mariadb")
 
-		paths = [path for path, _template, _mode in mariadb.templates]
+		paths = [config_file.path for config_file in mariadb.config_files]
 		self.assertEqual(paths, ["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"])
 
 	def test_a_service_without_a_port_is_refused(self):
-		self.add_service(self.ssd, "master", "seaweedfs-master.service", port=0)
+		self.add_service(self.ssd, "master", port=0)
 
 		with self.assertRaisesRegex(frappe.ValidationError, "master needs the port"):
 			self.cluster.save()
@@ -332,7 +333,6 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		the machine it ran on and its arguments. Every unit starts except `failed_units`."""
 		if not self.cluster.services:
 			self.add_highly_available_layout()
-			self.cluster.mariadb_host = "mariadb.internal"
 			self.cluster.save()
 		ran = {}
 
@@ -357,11 +357,11 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 	def files(self, machine: str) -> dict[str, tuple[str, str]]:
 		"""Every file the machine gets, by path: (mode, content)."""
-		return {
-			path: (mode, frappe.render_template(template, service.get_context(), is_path=True))
-			for service in self.cluster.get_machine_services(machine)
-			for path, template, mode in service.templates
-		}
+		files = {}
+		for service in self.cluster.get_machine_services(machine):
+			for config_file in service.config_files:
+				files[config_file.path] = (config_file.mode, config_file.render(service.get_context()))
+		return files
 
 	def test_an_ssd_machine_gets_its_units_and_their_config(self):
 		self.set_up(self.ssd)
@@ -385,20 +385,33 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		ran = self.set_up(self.ssd)
 
 		self.assertEqual(
-			list(ran), ["install_seaweedfs", "set_up_mariadb_primary", "start_services", "configure_admin"]
+			list(ran), ["install_seaweedfs", "start_galera_cluster", "start_services", "configure_admin"]
 		)
 		self.assertEqual({machine_doc.name for machine_doc, *_args in ran.values()}, {self.ssd})
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
 
-	def test_an_hdd_machine_skips_mariadb(self):
+	def test_an_hdd_machine_runs_only_the_arbitrator_of_galera(self):
 		ran = self.set_up(self.hdd)
 
-		self.assertEqual(list(ran), ["install_seaweedfs", "start_services"])
+		self.assertEqual(list(ran), ["install_seaweedfs", "install_arbitrator", "start_services"])
 		_machine_doc, services, _weed_changed = ran["start_services"]
 		self.assertEqual(
 			[service.unit for service in services],
-			["seaweedfs-master.service", "seaweedfs-volume.service", "seaweedfs-worker.service"],
+			[
+				"seaweedfs-master.service",
+				"garb.service",
+				"seaweedfs-volume.service",
+				"seaweedfs-worker.service",
+			],
 		)
+
+	def test_an_hdd_machine_without_the_arbitrator_skips_galera(self):
+		self.add_highly_available_layout()
+		self.cluster.save()
+
+		ran = self.set_up(self.hdds[1])
+
+		self.assertEqual(list(ran), ["install_seaweedfs", "start_services"])
 
 	def test_the_admin_is_loaded_with_the_cluster_script(self):
 		_machine_doc, admin = self.set_up(self.ssd)["configure_admin"]
@@ -412,19 +425,17 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertTrue(self.set_up(self.hdd, weed_changed=True)["start_services"][-1])
 		self.assertFalse(self.set_up(self.hdd, weed_changed=False)["start_services"][-1])
 
-	def test_the_replica_waits_for_the_primary_to_start(self):
+	def test_the_second_node_waits_for_the_cluster_to_start(self):
 		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
 		self.cluster.save()
 
 		with patch.object(PipelineBuilder, "wait") as wait:
 			self.set_up(self.ssds[1])
 
-		self.assertIn("Waiting for the MariaDB primary", wait.call_args.args[0])
+		self.assertIn(f"Waiting for {self.ssd} to start the Galera cluster", wait.call_args.args[0])
 
 	def test_the_last_machine_set_up_makes_the_cluster_active(self):
 		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
 		self.cluster.status = "Setting Up"
 		self.cluster.save()
 
@@ -436,7 +447,6 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 	def test_running_services_alone_do_not_make_the_cluster_active(self):
 		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
 		self.cluster.status = "Setting Up"
 		self.cluster.save()
 		for row in self.cluster.services:
@@ -465,7 +475,9 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		statuses = {
 			row.service: row.status for row in self.cluster.reload().services if row.machine == self.hdd
 		}
-		self.assertEqual(statuses, {"master": "Active", "volume": "Active", "worker": "Failed"})
+		self.assertEqual(
+			statuses, {"master": "Active", "arbitrator": "Active", "volume": "Active", "worker": "Failed"}
+		)
 
 	def test_the_data_directories_belong_to_each_service(self):
 		self.add_highly_available_layout()
@@ -475,6 +487,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			directories,
 			{
 				"master": ["/var/lib/seaweedfs/master"],
+				"arbitrator": [],
 				"volume": ["/var/lib/seaweedfs/volume"],
 				"worker": ["/var/lib/seaweedfs/worker"],
 			},
@@ -486,16 +499,17 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		mariadb = next(row for row in self.cluster.services if row.service == "mariadb")
 		self.assertEqual(mariadb.directories, [])
 		self.assertEqual(
-			[path for path, _template, _mode in mariadb.templates],
+			[config_file.path for config_file in mariadb.config_files],
 			["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"],
 		)
 
-	def test_the_filer_uses_mariadb_with_an_upsert_mariadb_parses(self):
+	def test_the_filer_uses_the_galera_node_on_its_machine_with_an_upsert_mariadb_parses(self):
 		self.set_up(self.ssd)
+		frappe.db.set_value("Machine", self.ssd, "address", "10.0.0.5")
 		mode, filer = self.files(self.ssd)["/etc/seaweedfs/filer.toml"]
 
 		self.assertEqual(mode, "640")
-		self.assertIn('hostname = "mariadb.internal"', filer)
+		self.assertIn('hostname = "10.0.0.5"', filer)
 		self.assertIn(f'password = "{self.cluster.get_password("mariadb_password")}"', filer)
 		self.assertIn("ON DUPLICATE KEY UPDATE `meta` = VALUES(`meta`)", filer)
 		self.assertNotIn("AS `new`", filer)
@@ -535,95 +549,98 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			"[maintenance.erasure_coding]\nenabled = false",
 		)
 
-	def test_mariadb_listens_on_the_machine_and_keeps_a_binlog(self):
+	def galera_layout(self) -> None:
+		"""The planned layout, with each machine at its own address."""
 		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
-		frappe.db.set_value("Machine", self.ssd, "address", "10.0.0.5")
+		self.cluster.save()
+		for number, row in enumerate(self.cluster.machines, start=1):
+			frappe.db.set_value("Machine", row.machine, "address", f"10.0.0.{number}")
+
+	def test_mariadb_listens_on_the_machine_and_joins_galera(self):
+		self.galera_layout()
 
 		mode, config = self.files(self.ssd)["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"]
 
 		self.assertEqual(mode, "644")
-		self.assertIn("bind-address = 10.0.0.5", config)
-		self.assertIn("log_bin = mariadb-bin", config)
-		self.assertIn("gtid_strict_mode = ON", config)
+		self.assertIn("bind-address = 10.0.0.1", config)
+		self.assertIn("wsrep_on = ON", config)
+		self.assertIn("wsrep_provider = /usr/lib/galera/libgalera_smm.so", config)
+		self.assertIn(f"wsrep_cluster_name = {self.cluster.name}", config)
+		self.assertIn("wsrep_node_address = 10.0.0.1:4567", config)
+		self.assertIn("binlog_format = ROW", config)
+		self.assertIn("innodb_autoinc_lock_mode = 2", config)
 
-	def test_each_mariadb_machine_has_its_own_server_id(self):
-		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
+	def test_every_galera_member_lists_both_nodes_and_the_arbitrator(self):
+		self.galera_layout()
+		addresses = dict(frappe.get_all("Machine", fields=["name", "address"], as_list=True))
+		members = ",".join(f"{addresses[machine]}:4567" for machine in (self.ssds[0], self.ssds[1], self.hdd))
 
-		server_ids = {
-			next(line for line in self.files(machine)[path][1].splitlines() if line.startswith("server-id"))
-			for machine in self.ssds
-			for path in ["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"]
-		}
-		self.assertEqual(len(server_ids), 2)
-		self.assertNotIn("server-id = 0", server_ids)
+		self.assertEqual(self.cluster.galera_nodes, members)
+		for machine in self.ssds:
+			config = self.files(machine)["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"][1]
+			self.assertIn(f"wsrep_cluster_address = gcomm://{members}", config)
+		garb = self.files(self.hdd)["/etc/default/garb"][1]
+		self.assertIn(f'GALERA_NODES="{members}"', garb)
+		self.assertIn(f'GALERA_GROUP="{self.cluster.name}"', garb)
 
-	def test_the_primary_gets_the_database_and_the_replica_follows_it(self):
-		primary = self.set_up(self.ssd)
-		replica = self.set_up(self.ssds[1])
-		replication_password = self.cluster.get_password("mariadb_replication_password")
+	def test_a_rejoining_node_copies_with_mariabackup_and_no_password(self):
+		self.galera_layout()
 
-		_machine, mariadb, database_password, password = primary["set_up_mariadb_primary"]
+		config = self.files(self.ssd)["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"][1]
+
+		self.assertIn("wsrep_sst_method = mariabackup", config)
+		self.assertIn("wsrep_sst_auth = mysql:", config)
+
+	def test_the_first_node_starts_the_cluster_and_the_other_joins_it(self):
+		first = self.set_up(self.ssd)
+		second = self.set_up(self.ssds[1])
+
+		_machine, mariadb, database_password = first["start_galera_cluster"]
 		self.assertEqual(
-			(mariadb.machine, database_password, password),
-			(self.ssd, self.cluster.get_password("mariadb_password"), replication_password),
+			(mariadb.machine, database_password), (self.ssd, self.cluster.get_password("mariadb_password"))
 		)
-		_machine, mariadb, primary_address, password = replica["set_up_mariadb_replica"]
+		_machine, mariadb = second["join_galera_cluster"]
+		self.assertEqual(mariadb.machine, self.ssds[1])
+		self.assertNotIn("join_galera_cluster", first)
+		self.assertNotIn("start_galera_cluster", second)
+
+	def test_the_cluster_is_started_only_on_a_node_never_in_one(self):
+		mariadb = SimpleNamespace(service="mariadb")
+		with (
+			patch.object(stages, "apt"),
+			patch.object(stages, "mysql"),
+			patch.object(stages, "write_files", return_value=False),
+			patch.object(stages.server, "shell") as shell,
+		):
+			stages.start_galera_cluster(mariadb, "password")
+
+		start = shell.call_args_list[0].kwargs["commands"][0]
 		self.assertEqual(
-			(mariadb.machine, primary_address, password), (self.ssds[1], "10.0.0.1", replication_password)
+			start,
+			f"if {stages.NEVER_CLUSTERED}; then systemctl stop mariadb && galera_new_cluster;"
+			" else systemctl start mariadb; fi",
 		)
-		self.assertNotIn("set_up_mariadb_replica", primary)
-		self.assertNotIn("set_up_mariadb_primary", replica)
 
-	def test_the_first_mariadb_machine_becomes_the_primary(self):
+	def test_the_arbitrator_uses_the_package_unit_and_always_restarts(self):
 		self.add_highly_available_layout()
-		self.cluster.save()
-		self.assertEqual(self.cluster.mariadb_primary, self.ssd)
 
-		self.cluster.mariadb_primary = self.ssds[1]
-		self.cluster.save()
-		self.assertEqual(self.cluster.reload().mariadb_primary, self.ssds[1])
+		arbitrator = next(row for row in self.cluster.services if row.service == "arbitrator")
+		self.assertEqual(arbitrator.directories, [])
+		self.assertEqual(
+			[config_file.path for config_file in arbitrator.config_files],
+			["/etc/default/garb", "/etc/systemd/system/garb.service.d/restart.conf"],
+		)
+		restart = arbitrator.config_files[1].render(arbitrator.get_context())
+		self.assertIn("Restart=always", restart)
 
-	def test_a_primary_without_mariadb_is_refused(self):
-		self.add_highly_available_layout()
-		self.cluster.mariadb_primary = self.hdd
+	def test_a_filer_without_mariadb_on_its_machine_is_refused(self):
+		self.add_service(self.hdd, "filer", 8888)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "does not run MariaDB"):
+		with self.assertRaisesRegex(frappe.ValidationError, "a filer needs MariaDB"):
 			self.cluster.save()
-
-	def test_the_replica_follows_the_recorded_primary(self):
-		self.add_highly_available_layout()
-		self.cluster.mariadb_primary = self.ssds[1]
-		self.cluster.mariadb_host = "mariadb.internal"
-		self.cluster.save()
-
-		primary = self.set_up(self.ssds[1])
-		replica = self.set_up(self.ssd)
-
-		self.assertIn("set_up_mariadb_primary", primary)
-		self.assertIn("set_up_mariadb_replica", replica)
-
-	def test_only_the_replica_is_read_only(self):
-		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
-		self.cluster.save()
-		path = "/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"
-
-		self.assertNotIn("read_only", self.files(self.ssd)[path][1])
-		self.assertIn("read_only = ON", self.files(self.ssds[1])[path][1])
-
-	def test_a_filer_needs_the_mariadb_host(self):
-		self.add_highly_available_layout()
-		self.cluster.save()
-
-		with patch(f"{seaweedfs_cluster.__name__}.run_stage"), patch.object(SSHClient, "run"):
-			with self.assertRaisesRegex(frappe.ValidationError, "MariaDB Host"):
-				self.cluster._set_up_machine(self.ssd)
 
 	def test_a_service_sees_only_the_secrets_it_uses(self):
 		self.add_highly_available_layout()
-		self.cluster.mariadb_host = "mariadb.internal"
 		secrets = {"mariadb_password", "s3_secret_key", "admin_password"}
 
 		seen = {row.service: secrets & set(row.get_context()) for row in self.cluster.services}
@@ -631,13 +648,12 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertEqual(seen["filer"], {"mariadb_password"})
 		self.assertEqual(seen["s3"], {"s3_secret_key"})
 		self.assertEqual(seen["admin"], {"admin_password"})
-		for service in ("master", "volume", "worker", "mariadb"):
+		for service in ("master", "volume", "worker", "mariadb", "arbitrator"):
 			self.assertEqual(seen[service], set(), service)
 
 	def test_a_new_cluster_has_its_secrets(self):
 		for fieldname in (
 			"mariadb_password",
-			"mariadb_replication_password",
 			"admin_password",
 			"s3_secret_key",
 		):
@@ -674,7 +690,7 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 			[
 				{"master", "filer", "s3", "mariadb", "volume", "admin"},
 				{"master", "filer", "s3", "mariadb", "volume"},
-				{"master", "volume", "worker"},
+				{"master", "volume", "worker", "arbitrator"},
 				{"volume", "worker"},
 				{"volume"},
 				{"volume"},
@@ -702,6 +718,14 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 		self.assertEqual(rows["master"], ("seaweedfs-master.service", 9333))
 		self.assertEqual(rows["mariadb"], ("mariadb.service", 3306))
 		self.assertEqual(rows["admin"], ("seaweedfs-admin.service", 23646))
+
+	def test_the_first_hdd_runs_the_galera_arbitrator(self):
+		self.add("ssd")
+		machine = self.add("hdd")
+
+		rows = {row.service: (row.unit, row.port) for row in self.cluster.services if row.machine == machine}
+		self.assertEqual(rows["arbitrator"], ("garb.service", 4567))
+		self.assertNotIn("arbitrator", self.services(self.add("hdd")))
 
 	def test_the_volume_server_stores_in_the_given_directories(self):
 		machine = self.add("hdd", "/mnt/hdd1,/mnt/hdd2")
@@ -769,7 +793,7 @@ class IntegrationTestSeaweedFSAddMachine(IntegrationTestCase):
 	def test_other_changes_leave_the_admin_alone(self):
 		self.cluster.status = "Active"
 		self.cluster.save()
-		self.cluster.mariadb_host = "mariadb.internal"
+		self.cluster.s3_access_key = "NEWACCESSKEY"
 
 		with patch.object(BoundFlow, "run_as_pipeline") as run_as_pipeline:
 			self.cluster.save()
