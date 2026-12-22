@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from cargo.atlas_client import host_port
+from cargo.object_storage.doctype.object_storage_cluster.proxy import S3_SITE_NAME, Proxy
 from cargo.object_storage.seaweedfs_pyinfra import stages
 from cargo.object_storage.seaweedfs_pyinfra.host import run_stage
 
@@ -46,6 +47,7 @@ SERVICE_PORTS = {
 	"admin": 23646,
 	"worker": None,
 	"arbitrator": GALERA_PORT,
+	"nginx": 443,
 }
 
 
@@ -149,7 +151,7 @@ class SeaweedFSCluster(PipelineBuilder):
 			return services
 
 		# Default services on a machine based on it's disk type.
-		services = ["filer", "s3", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
+		services = ["filer", "s3", "nginx", "mariadb", "volume"] if disk_type == "ssd" else ["volume"]
 		# Additional services we are running based on the disk type and minimum service count.
 		if count["master"] < minimum["master"]:
 			services.append("master")
@@ -225,6 +227,7 @@ class SeaweedFSCluster(PipelineBuilder):
 		self.wait_for_ssh(machine)
 		weed_changed = self.install_seaweedfs(machine)
 		self.set_up_mariadb(machine)
+		self.set_up_nginx(machine)
 		self.start_services(machine, weed_changed)
 		self.configure_admin(machine)
 		self.finish_setup(machine)
@@ -393,6 +396,24 @@ class SeaweedFSCluster(PipelineBuilder):
 		run_stage(frappe.get_doc("Machine", machine), stages.join_galera_cluster, mariadb)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def set_up_nginx(self, machine: str) -> None:
+		"""nginx serves the cluster's S3 on s3-svc, with the certificate the Garage gateways use for
+		it; its config goes out with the other services."""
+		if not self.has_service(machine, "nginx"):
+			return
+
+		if frappe.db.get_value("Service Certificate", Proxy.name, "status") != "Active":
+			frappe.throw(_("nginx needs the Active {0} certificate.").format(Proxy.name))
+
+		certificate = frappe.get_doc("Service Certificate", Proxy.name)
+		run_stage(
+			frappe.get_doc("Machine", machine),
+			stages.install_nginx,
+			certificate.certificate,
+			certificate.get_password("private_key"),
+		)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def start_services(self, machine: str, weed_changed: bool) -> None:
 		"""Records whether each unit started and fails on any that did not."""
 		services = self.get_machine_services(machine)
@@ -451,6 +472,15 @@ class SeaweedFSCluster(PipelineBuilder):
 			)
 		)
 		return ",".join(host_port(addresses[row.machine], port or row.port) for row in rows)
+
+	@property
+	def s3_domain(self) -> str:
+		"""The S3 name the cluster serves, which it takes over from Garage."""
+		domain = frappe.db.get_single_value("Cargo Settings", "wildcard_domain", cache=True)
+		if not domain:
+			frappe.throw(_("Wildcard Domain must be set in Cargo Settings."))
+
+		return f"{S3_SITE_NAME}.{domain}"
 
 	@property
 	def galera_nodes(self) -> str:
@@ -521,6 +551,9 @@ class SeaweedFSCluster(PipelineBuilder):
 
 			if row.service == "filer" and not self.has_service(row.machine, "mariadb"):
 				frappe.throw(_("Row {0}: a filer needs MariaDB on {1}.").format(row.idx, row.machine))
+
+			if row.service == "nginx" and not self.has_service(row.machine, "s3"):
+				frappe.throw(_("Row {0}: nginx needs the S3 gateway on {1}.").format(row.idx, row.machine))
 
 			if row.service != "worker" and not row.port:
 				frappe.throw(_("Row {0}: {1} needs the port it listens on.").format(row.idx, row.service))

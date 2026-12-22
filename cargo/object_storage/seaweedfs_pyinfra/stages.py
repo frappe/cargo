@@ -27,6 +27,10 @@ GRASTATE = "/var/lib/mysql/grastate.dat"
 NEVER_CLUSTERED = (
 	f"! grep -q '^uuid:' {GRASTATE} || grep -q '^uuid: *00000000-0000-0000-0000-000000000000' {GRASTATE}"
 )
+# The s3-svc certificate, in a folder only root reads.
+NGINX_CERTIFICATE_DIRECTORY = "/etc/nginx/tls"
+NGINX_CERTIFICATE = f"{NGINX_CERTIFICATE_DIRECTORY}/object-storage.crt"
+NGINX_CERTIFICATE_KEY = f"{NGINX_CERTIFICATE_DIRECTORY}/object-storage.key"
 # Where the S3 gateways keep every bucket in the filer.
 BUCKETS = "/buckets/"
 
@@ -141,6 +145,43 @@ def install_arbitrator() -> None:
 	from the config Cargo writes with the other services."""
 	apt.packages(
 		name="Install the Galera arbitrator", packages=["galera-arbitrator-4"], update=True, cache_time=3600
+	)
+
+
+def install_nginx(certificate: str, private_key: str) -> None:
+	"""nginx from Ubuntu, without its default site, and the certificate it serves. A new
+	certificate reloads nginx; its config is written, and nginx restarted, with the services."""
+	apt.packages(name="Install nginx", packages=["nginx"], update=True, cache_time=3600)
+	files.file(name="Remove nginx's default site", path="/etc/nginx/sites-enabled/default", present=False)
+	files.directory(
+		name=f"Create {NGINX_CERTIFICATE_DIRECTORY}",
+		path=NGINX_CERTIFICATE_DIRECTORY,
+		user="root",
+		group="root",
+		mode="700",
+	)
+	certificate_put = files.put(
+		name="Write the certificate",
+		src=io.StringIO(certificate),
+		dest=NGINX_CERTIFICATE,
+		user="root",
+		group="root",
+		mode="600",
+	)
+	key_put = files.put(
+		name="Write the certificate key",
+		src=io.StringIO(private_key),
+		dest=NGINX_CERTIFICATE_KEY,
+		user="root",
+		group="root",
+		mode="600",
+	)
+	systemd.service(
+		name="Reload nginx onto the certificate",
+		service="nginx.service",
+		running=True,
+		enabled=True,
+		reloaded=certificate_put.will_change or key_put.will_change,
 	)
 
 
