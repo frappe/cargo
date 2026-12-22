@@ -214,7 +214,7 @@ class Setup(Client):
 		"""Atlas replaces the whole map, so the role and Datum token are always sent again."""
 		metadata = {
 			"role": machine["role"],
-			"datum_telemetry_token": generate_machine_token(machine["name"], machine["vm_id"]),
+			"datum_telemetry_token": generate_machine_token(machine["name"]),
 			**(extra or {}),
 		}
 		AtlasClient.from_settings().replace_vm_metadata(machine["vm_id"], metadata)
