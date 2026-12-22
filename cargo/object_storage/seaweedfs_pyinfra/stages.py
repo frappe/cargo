@@ -3,6 +3,7 @@ machine through `host.run_stage`, as its own pipeline task."""
 
 import io
 import json
+import shlex
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
@@ -24,6 +25,8 @@ ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
 REPLICATION_SQL = "/etc/mysql/replicate-primary.sql"
 REPLICATION_USER = "replicator"
+# Where the S3 gateways keep every bucket in the filer.
+BUCKETS = "/buckets/"
 
 
 def install_seaweedfs(version: str) -> OperationMeta:
@@ -221,3 +224,30 @@ def configure_admin(admin: "SeaweedFSClusterService") -> OperationMeta:
 		f" --data-binary @{ADMIN_SCRIPT_CONFIG} {url}/api/plugin/job-types/admin_script/config"
 	)
 	return server.shell(name="Load the admin script", commands=[load])
+
+
+def configure_buckets(name: str, masters: str, options: str) -> OperationMeta:
+	"""Changes the filer.conf rule on every bucket, which running filers reload; nothing restarts.
+	The rule is one per prefix: options merge into it, and -delete drops all of it."""
+	command = f"fs.configure -locationPrefix={BUCKETS} {options} -apply"
+	return server.shell(name=name, commands=[f"echo '{command}' | weed shell -master={shlex.quote(masters)}"])
+
+
+def redirect_uploads_to_hdd(masters: str, hdd_replication: str) -> OperationMeta:
+	"""A rule's disk and replication win over the filer's own -disk and -defaultReplicaPlacement."""
+	return configure_buckets("Redirect uploads to hdd", masters, f"-disk=hdd -replication={hdd_replication}")
+
+
+def restore_uploads_to_ssd(masters: str) -> OperationMeta:
+	"""Drops the whole rule, so the filers' own ssd settings apply again."""
+	return configure_buckets("Restore uploads to ssd", masters, "-delete")
+
+
+def freeze_uploads(masters: str) -> OperationMeta:
+	"""Refuses every new upload with AccessDenied; reads and deletes go on."""
+	return configure_buckets("Freeze uploads", masters, "-readOnly")
+
+
+def unfreeze_uploads(masters: str) -> OperationMeta:
+	"""readOnly merges with OR, so only an explicit false lifts it; the rest of the rule stays."""
+	return configure_buckets("Unfreeze uploads", masters, "-readOnly=false")

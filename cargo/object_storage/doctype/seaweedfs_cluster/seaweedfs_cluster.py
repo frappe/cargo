@@ -83,6 +83,8 @@ class SeaweedFSCluster(PipelineBuilder):
 		services: DF.Table[SeaweedFSClusterService]
 		ssd_replication: DF.Data
 		status: DF.Literal["Draft", "Setting Up", "Active", "Broken"]
+		uploads_frozen: DF.Check
+		uploads_on_hdd: DF.Check
 	# end: auto-generated types
 
 	def validate(self) -> None:
@@ -232,6 +234,97 @@ class SeaweedFSCluster(PipelineBuilder):
 		for row in self.services:
 			if row.service == "admin":
 				self.configure_admin(row.machine)
+
+	@frappe.whitelist()
+	def redirect_uploads_to_hdd(self, machine: str) -> None:
+		"""While an ssd machine is down its copies can't be written, so new uploads go to hdd. Runs
+		on `machine`, any machine still up; nothing restarts."""
+		if self.status != "Active":
+			frappe.throw(_("Only an Active cluster's uploads can be redirected."))
+		if self.uploads_on_hdd:
+			frappe.throw(_("Uploads already go to hdd."))
+		if not any(row.machine == machine for row in self.machines):
+			frappe.throw(_("{0} is not a machine of this cluster.").format(machine))
+
+		self._redirect_uploads_to_hdd.run_as_pipeline(machine)
+
+	@frappe.whitelist()
+	def restore_uploads_to_ssd(self, machine: str) -> None:
+		"""Once the ssd machine is back, new uploads go to ssd again. What was uploaded meanwhile
+		stays on hdd with hdd replication."""
+		if not self.uploads_on_hdd:
+			frappe.throw(_("Uploads already go to ssd."))
+		if self.uploads_frozen:
+			frappe.throw(_("Unfreeze uploads first: restoring drops the whole bucket rule, freeze included."))
+		if not any(row.machine == machine for row in self.machines):
+			frappe.throw(_("{0} is not a machine of this cluster.").format(machine))
+
+		self._restore_uploads_to_ssd.run_as_pipeline(machine)
+
+	@frappe.whitelist()
+	def freeze_uploads(self, machine: str) -> None:
+		"""Refuses every new upload, wherever it would go; reads and deletes go on."""
+		if self.status != "Active":
+			frappe.throw(_("Only an Active cluster's uploads can be frozen."))
+		if self.uploads_frozen:
+			frappe.throw(_("Uploads are already frozen."))
+		if not any(row.machine == machine for row in self.machines):
+			frappe.throw(_("{0} is not a machine of this cluster.").format(machine))
+
+		self._freeze_uploads.run_as_pipeline(machine)
+
+	@frappe.whitelist()
+	def unfreeze_uploads(self, machine: str) -> None:
+		"""Lets uploads in again, to hdd if they were redirected there."""
+		if not self.uploads_frozen:
+			frappe.throw(_("Uploads are not frozen."))
+		if not any(row.machine == machine for row in self.machines):
+			frappe.throw(_("{0} is not a machine of this cluster.").format(machine))
+
+		self._unfreeze_uploads.run_as_pipeline(machine)
+
+	@flow
+	def _redirect_uploads_to_hdd(self, machine: str) -> None:
+		self.send_uploads_to_hdd(machine)
+
+	@flow
+	def _restore_uploads_to_ssd(self, machine: str) -> None:
+		self.send_uploads_to_ssd(machine)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def send_uploads_to_hdd(self, machine: str) -> None:
+		run_stage(
+			frappe.get_doc("Machine", machine),
+			stages.redirect_uploads_to_hdd,
+			self.get_endpoints("master"),
+			self.hdd_replication,
+		)
+		frappe.db.set_value(self.doctype, self.name, "uploads_on_hdd", 1)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def send_uploads_to_ssd(self, machine: str) -> None:
+		run_stage(
+			frappe.get_doc("Machine", machine), stages.restore_uploads_to_ssd, self.get_endpoints("master")
+		)
+		frappe.db.set_value(self.doctype, self.name, "uploads_on_hdd", 0)
+
+	@flow
+	def _freeze_uploads(self, machine: str) -> None:
+		self.stop_uploads(machine)
+
+	@flow
+	def _unfreeze_uploads(self, machine: str) -> None:
+		self.start_uploads(machine)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def stop_uploads(self, machine: str) -> None:
+		run_stage(frappe.get_doc("Machine", machine), stages.freeze_uploads, self.get_endpoints("master"))
+		frappe.db.set_value(self.doctype, self.name, "uploads_frozen", 1)
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def start_uploads(self, machine: str) -> None:
+		run_stage(frappe.get_doc("Machine", machine), stages.unfreeze_uploads, self.get_endpoints("master"))
+		frappe.db.set_value(self.doctype, self.name, "uploads_frozen", 0)
 
 	def get_running_setup(self) -> str | None:
 		"""The machine setup pipeline still queued or running, if any."""
