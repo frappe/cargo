@@ -227,6 +227,7 @@ class SeaweedFSCluster(PipelineBuilder):
 	def _set_up_machine(self, machine: str) -> None:
 		self.wait_for_ssh(machine)
 		weed_changed = self.install_seaweedfs(machine)
+		self.install_vector(machine)
 		self.set_up_mariadb(machine)
 		self.set_up_nginx(machine)
 		self.start_services(machine, weed_changed)
@@ -361,6 +362,10 @@ class SeaweedFSCluster(PipelineBuilder):
 		"""Whether `weed` changed, so the services restart onto it."""
 		link = run_stage(frappe.get_doc("Machine", machine), stages.install_seaweedfs, self.seaweedfs_version)
 		return link.did_change()
+
+	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
+	def install_vector(self, machine: str) -> None:
+		run_stage(frappe.get_doc("Machine", machine), stages.install_vector)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def set_up_mariadb(self, machine: str) -> None:
