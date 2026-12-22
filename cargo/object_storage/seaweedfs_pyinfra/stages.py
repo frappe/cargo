@@ -7,7 +7,6 @@ import shlex
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-import frappe
 from pyinfra import host
 from pyinfra.api.operation import OperationMeta
 from pyinfra.facts.server import Arch
@@ -23,8 +22,11 @@ if TYPE_CHECKING:
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
-REPLICATION_SQL = "/etc/mysql/replicate-primary.sql"
-REPLICATION_USER = "replicator"
+GRASTATE = "/var/lib/mysql/grastate.dat"
+# True on a node that has never been in a Galera cluster: no grastate, or one with a zero uuid.
+NEVER_CLUSTERED = (
+	f"! grep -q '^uuid:' {GRASTATE} || grep -q '^uuid: *00000000-0000-0000-0000-000000000000' {GRASTATE}"
+)
 # Where the S3 gateways keep every bucket in the filer.
 BUCKETS = "/buckets/"
 
@@ -59,31 +61,40 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	)
 
 
-def set_up_mariadb(mariadb: "SeaweedFSClusterService") -> None:
-	"""MariaDB with Cargo's config, hardened as Pilot's secure_installation does. The config, and
-	with it the binlog, is in place before anything is written, so a replica can replay it all."""
-	apt.packages(name="Install MariaDB", packages=["mariadb-server"], update=True, cache_time=3600)
-	config_changed = write_files(mariadb)
-	systemd.service(
-		name="Start MariaDB", service="mariadb.service", running=True, enabled=True, restarted=config_changed
+def install_mariadb(mariadb: "SeaweedFSClusterService") -> bool:
+	"""MariaDB with Galera, and mariabackup so a node that rejoins copies the data without
+	blocking writes on the node it copies from. Whether Cargo's config changed."""
+	apt.packages(
+		name="Install MariaDB with Galera",
+		packages=["mariadb-server", "galera-4", "mariadb-backup", "socat"],
+		update=True,
+		cache_time=3600,
 	)
-	# Root keeps logging in over the local socket only, as Debian sets it up. Kept out of the
-	# binlog: each machine does this itself, and a replica's own writes would break replication.
+	return write_files(mariadb)
+
+
+def start_galera_cluster(mariadb: "SeaweedFSClusterService", database_password: str) -> None:
+	"""The first MariaDB machine starts the cluster, once: a node that has been in a cluster only
+	restarts, and rejoins it. Then the database and users, which Galera copies to every node."""
+	config_changed = install_mariadb(mariadb)
+	restart = "systemctl restart mariadb" if config_changed else "systemctl start mariadb"
+	server.shell(
+		name="Start the Galera cluster",
+		commands=[
+			f"if {NEVER_CLUSTERED}; then systemctl stop mariadb && galera_new_cluster; else {restart}; fi"
+		],
+	)
+	check_galera_synced()
+	# Root keeps logging in over the local socket only, as Debian sets it up. Copies to a node
+	# that rejoins go through mariabackup as the mysql user, over the socket, with no password.
 	mysql.sql(
-		name="Secure MariaDB",
+		name="Secure MariaDB and let mariabackup copy it",
 		sql=(
-			"SET SESSION sql_log_bin = 0;"
-			" DROP USER IF EXISTS ''@'localhost'; DROP USER IF EXISTS ''@'%'; DROP DATABASE IF EXISTS test;"
+			"DROP USER IF EXISTS ''@'localhost'; DROP USER IF EXISTS ''@'%'; DROP DATABASE IF EXISTS test;"
+			" CREATE USER IF NOT EXISTS 'mysql'@'localhost' IDENTIFIED VIA unix_socket;"
+			" GRANT RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR ON *.* TO 'mysql'@'localhost';"
 		),
 	)
-
-
-def set_up_mariadb_primary(
-	mariadb: "SeaweedFSClusterService", database_password: str, replication_password: str
-) -> None:
-	"""The database and user the filers use, and the user a replica copies them with. Replication
-	brings both users to the replica."""
-	set_up_mariadb(mariadb)
 	mysql.database(
 		name="Create the seaweedfs database", database="seaweedfs", charset="utf8mb4", collate="utf8mb4_bin"
 	)
@@ -97,65 +108,53 @@ def set_up_mariadb_primary(
 		privileges=["ALL"],
 		database="seaweedfs",
 	)
-	mysql.user(
-		name="Create the replication user",
-		user=REPLICATION_USER,
-		user_hostname="%",
-		password=replication_password,
-	)
-	mysql.privileges(
-		name="Let it read the binlog",
-		user=REPLICATION_USER,
-		user_hostname="%",
-		privileges=["REPLICATION SLAVE"],
-	)
 
 
-def set_up_mariadb_replica(
-	mariadb: "SeaweedFSClusterService", primary_address: str, replication_password: str
-) -> None:
-	"""Replays the primary's binlog from the start, and keeps following it. Replication is set up
-	once; the password goes through a root-only file, off the command line. Fails unless both
-	replication threads run."""
-	set_up_mariadb(mariadb)
-	change_master = (
-		f"CHANGE MASTER TO MASTER_HOST='{primary_address}', MASTER_PORT={mariadb.port},"
-		f" MASTER_USER='{REPLICATION_USER}', MASTER_PASSWORD='{replication_password}',"
-		" MASTER_USE_GTID=slave_pos;\nSTART SLAVE;\n"
+def join_galera_cluster(mariadb: "SeaweedFSClusterService") -> None:
+	"""Restarting with Cargo's config joins the cluster; Galera picks a full copy or only the
+	writes this node missed."""
+	config_changed = install_mariadb(mariadb)
+	systemd.service(
+		name="Join the Galera cluster",
+		service="mariadb.service",
+		running=True,
+		enabled=True,
+		restarted=config_changed,
 	)
-	files.put(
-		name="Write the replication setup",
-		src=io.StringIO(change_master),
-		dest=REPLICATION_SQL,
-		user="root",
-		group="root",
-		mode="600",
-	)
-	replicate = f"[ -n \"$(mariadb -NBe 'SHOW SLAVE STATUS')\" ] || mariadb < {REPLICATION_SQL}"
-	server.shell(name="Replicate the primary", commands=[replicate])
+	check_galera_synced()
+
+
+def check_galera_synced() -> None:
+	"""Fails unless the node is Synced within 5 minutes; a full copy of a large database may need
+	the setup run again."""
 	check = (
-		"for attempt in $(seq 30); do"
-		" status=$(mariadb -e 'SHOW SLAVE STATUS\\G');"
-		' echo "$status" | grep -q "Slave_IO_Running: Yes"'
-		' && echo "$status" | grep -q "Slave_SQL_Running: Yes" && exit 0;'
-		" sleep 2;"
-		' done; echo "$status" | grep -E "Running:|Last_.*Error:"; exit 1'
+		"for attempt in $(seq 60); do"
+		" state=$(mariadb -NBe \"SHOW STATUS LIKE 'wsrep_local_state_comment'\" | cut -f2);"
+		' [ "$state" = Synced ] && exit 0; sleep 5;'
+		' done; echo "Galera state: $state"; exit 1'
 	)
-	server.shell(name="Check that replication runs", commands=[check])
+	server.shell(name="Check that the node is Synced", commands=[check])
+
+
+def install_arbitrator() -> None:
+	"""garbd votes in the Galera cluster and stores nothing. It runs as the package's garb.service,
+	from the config Cargo writes with the other services."""
+	apt.packages(
+		name="Install the Galera arbitrator", packages=["galera-arbitrator-4"], update=True, cache_time=3600
+	)
 
 
 def write_files(service: "SeaweedFSClusterService") -> bool:
 	"""Writes the service's unit and config files; whether any changed."""
 	files_changed = False
-	for path, template, mode in service.templates:
+	for config_file in service.config_files:
 		put = files.put(
-			name=f"Write {path}",
-			# nosemgrep: frappe-ssti -- template paths are fixed files shipped with the app.
-			src=io.StringIO(frappe.render_template(template, service.get_context(), is_path=True)),
-			dest=path,
+			name=f"Write {config_file.path}",
+			src=io.StringIO(config_file.render(service.get_context())),
+			dest=config_file.path,
 			user="root",
 			group="seaweedfs",
-			mode=mode,
+			mode=config_file.mode,
 		)
 		files_changed = put.will_change or files_changed
 	return files_changed
@@ -178,7 +177,7 @@ def start_services(services: list["SeaweedFSClusterService"], weed_changed: bool
 			running=True,
 			enabled=True,
 			daemon_reload=True,
-			restarted=files_changed or (weed_changed and service.service != "mariadb"),
+			restarted=files_changed or (weed_changed and not service.is_packaged),
 			_ignore_errors=True,
 		)
 	return started

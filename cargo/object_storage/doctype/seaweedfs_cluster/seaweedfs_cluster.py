@@ -34,6 +34,9 @@ STAGE_TIMEOUT_SECONDS = 20 * 60
 # Adding a machine starts its setup at once; this is how long it waits for the key to be added.
 SSH_WAIT_SECONDS = 24 * 60 * 60
 
+# Galera's group port, which the arbitrator listens on too.
+GALERA_PORT = 4567
+
 SERVICE_PORTS = {
 	"master": 9333,
 	"filer": 8888,
@@ -42,6 +45,7 @@ SERVICE_PORTS = {
 	"mariadb": 3306,
 	"admin": 23646,
 	"worker": None,
+	"arbitrator": GALERA_PORT,
 }
 
 
@@ -69,10 +73,7 @@ class SeaweedFSCluster(PipelineBuilder):
 		hdd_erasure_coding: DF.Check
 		hdd_replication: DF.Data
 		machines: DF.Table[SeaweedFSClusterMachine]
-		mariadb_host: DF.Data | None
 		mariadb_password: DF.Password | None
-		mariadb_primary: DF.Link | None
-		mariadb_replication_password: DF.Password | None
 		maintenance_interval_minutes: DF.Int
 		move_full_percent: DF.Percent
 		move_quiet_for: DF.Duration | None
@@ -88,11 +89,9 @@ class SeaweedFSCluster(PipelineBuilder):
 	# end: auto-generated types
 
 	def validate(self) -> None:
-		self.set_mariadb_primary()
 		self.validate_replication()
 		self.validate_machines()
 		self.validate_services()
-		self.validate_mariadb_primary()
 
 	def on_update(self) -> None:
 		"""The admin only takes its maintenance script over its API, so a saved change is pushed to it."""
@@ -109,7 +108,6 @@ class SeaweedFSCluster(PipelineBuilder):
 	def before_insert(self) -> None:
 		for fieldname in (
 			"mariadb_password",
-			"mariadb_replication_password",
 			"admin_password",
 			"s3_secret_key",
 		):
@@ -136,8 +134,9 @@ class SeaweedFSCluster(PipelineBuilder):
 	def get_default_services(self, disk_type: str) -> list[str]:
 		"""ssd machines serve and hold the metadata, hdd machines hold the bulk. Machines also run a
 		master, and hdd machines a worker, until Cargo Settings' minimums are met; the first ssd runs
-		the admin. Once the cluster is Active its core is fixed, so a machine only adds storage."""
-		count = {"master": 0, "admin": 0, "worker": 0}
+		the admin and the first hdd the Galera arbitrator. Once the cluster is Active its core is
+		fixed, so a machine only adds storage."""
+		count = {"master": 0, "admin": 0, "worker": 0, "arbitrator": 0}
 		for service in self.services:
 			if service.service in count:
 				count[service.service] += 1
@@ -158,6 +157,8 @@ class SeaweedFSCluster(PipelineBuilder):
 			services.append("admin")
 		if disk_type == "hdd" and count["worker"] < minimum["worker"]:
 			services.append("worker")
+		if disk_type == "hdd" and not count["arbitrator"]:
+			services.append("arbitrator")
 		return services
 
 	@frappe.whitelist()
@@ -188,7 +189,6 @@ class SeaweedFSCluster(PipelineBuilder):
 				{
 					"machine": machine.name,
 					"service": service,
-					"unit": "mariadb.service" if service == "mariadb" else f"seaweedfs-{service}.service",
 					"port": SERVICE_PORTS.get(service),
 					"directory": volume_directories if service == "volume" else None,
 				},
@@ -360,47 +360,41 @@ class SeaweedFSCluster(PipelineBuilder):
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def set_up_mariadb(self, machine: str) -> None:
+		"""The first MariaDB machine starts the Galera cluster and the others join it once it runs.
+		The arbitrator only needs its package here; its unit starts with the other services."""
+		if self.has_service(machine, "arbitrator"):
+			run_stage(frappe.get_doc("Machine", machine), stages.install_arbitrator)
+
 		if not self.has_service(machine, "mariadb"):
 			return
 
 		mariadb = next(row for row in self.get_machine_services(machine) if row.service == "mariadb")
-		replication_password = self.get_password("mariadb_replication_password")
-		if machine == self.mariadb_primary:
+		bootstrap_machine = self.galera_bootstrap_machine
+		if machine == bootstrap_machine:
 			run_stage(
 				frappe.get_doc("Machine", machine),
-				stages.set_up_mariadb_primary,
+				stages.start_galera_cluster,
 				mariadb,
 				self.get_password("mariadb_password"),
-				replication_password,
 			)
 			return
 
-		primary_status = frappe.db.get_value(
+		bootstrap_status = frappe.db.get_value(
 			"SeaweedFS Cluster Service",
-			{"parent": self.name, "machine": self.mariadb_primary, "service": "mariadb"},
+			{"parent": self.name, "machine": bootstrap_machine, "service": "mariadb"},
 			"status",
 		)
-		if primary_status != "Active":
+		if bootstrap_status != "Active":
 			self.wait(
-				_("Waiting for the MariaDB primary {0} to start.").format(self.mariadb_primary),
+				_("Waiting for {0} to start the Galera cluster.").format(bootstrap_machine),
 				for_=SSH_WAIT_SECONDS,
 			)
 
-		primary_address = frappe.db.get_value("Machine", self.mariadb_primary, "address")
-		run_stage(
-			frappe.get_doc("Machine", machine),
-			stages.set_up_mariadb_replica,
-			mariadb,
-			primary_address,
-			replication_password,
-		)
+		run_stage(frappe.get_doc("Machine", machine), stages.join_galera_cluster, mariadb)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def start_services(self, machine: str, weed_changed: bool) -> None:
 		"""Records whether each unit started and fails on any that did not."""
-		if self.has_service(machine, "filer") and not self.mariadb_host:
-			frappe.throw(_("Set the MariaDB Host before setting up a filer."))
-
 		services = self.get_machine_services(machine)
 		started = run_stage(frappe.get_doc("Machine", machine), stages.start_services, services, weed_changed)
 
@@ -444,8 +438,9 @@ class SeaweedFSCluster(PipelineBuilder):
 
 		return services
 
-	def get_endpoints(self, service: str) -> str:
-		"""host:port of every row running the service, comma separated."""
+	def get_endpoints(self, service: str, port: int | None = None) -> str:
+		"""host:port of every row running the service, comma separated; `port` instead of each
+		row's own, for a service's second port."""
 		rows = [row for row in self.services if row.service == service]
 		addresses = dict(
 			frappe.get_all(
@@ -455,7 +450,21 @@ class SeaweedFSCluster(PipelineBuilder):
 				as_list=True,
 			)
 		)
-		return ",".join(host_port(addresses[row.machine], row.port) for row in rows)
+		return ",".join(host_port(addresses[row.machine], port or row.port) for row in rows)
+
+	@property
+	def galera_nodes(self) -> str:
+		"""Every Galera member at its group port: the MariaDB machines and the arbitrator."""
+		members = [self.get_endpoints("mariadb", GALERA_PORT), self.get_endpoints("arbitrator")]
+		return ",".join(member for member in members if member)
+
+	@property
+	def galera_bootstrap_machine(self) -> str | None:
+		"""The first MariaDB machine, which starts the Galera cluster when it is set up."""
+		for row in self.services:
+			if row.service == "mariadb":
+				return row.machine
+		return None
 
 	@property
 	def admin_script(self) -> str:
@@ -474,20 +483,6 @@ class SeaweedFSCluster(PipelineBuilder):
 			},
 			is_path=True,
 		)
-
-	def set_mariadb_primary(self) -> None:
-		"""The first MariaDB machine becomes the primary; after that only a failover moves it."""
-		if self.mariadb_primary:
-			return
-
-		for row in self.services:
-			if row.service == "mariadb":
-				self.mariadb_primary = row.machine
-				return
-
-	def validate_mariadb_primary(self) -> None:
-		if self.mariadb_primary and not self.has_service(self.mariadb_primary, "mariadb"):
-			frappe.throw(_("The MariaDB primary {0} does not run MariaDB.").format(self.mariadb_primary))
 
 	def validate_replication(self) -> None:
 		"""Copies go to other servers only: machines carry no rack or data centre to spread across."""
@@ -513,16 +508,19 @@ class SeaweedFSCluster(PipelineBuilder):
 
 	def validate_services(self) -> None:
 		machines = {row.machine for row in self.machines}
-		units = set()
+		listed = set()
 		for row in self.services:
 			if row.machine not in machines:
 				frappe.throw(_("Row {0}: {1} is not a machine of this cluster.").format(row.idx, row.machine))
 
-			if (row.machine, row.unit) in units:
+			if (row.machine, row.service) in listed:
 				frappe.throw(
-					_("Row {0}: {1} is already listed on {2}.").format(row.idx, row.unit, row.machine)
+					_("Row {0}: {1} is already listed on {2}.").format(row.idx, row.service, row.machine)
 				)
-			units.add((row.machine, row.unit))
+			listed.add((row.machine, row.service))
+
+			if row.service == "filer" and not self.has_service(row.machine, "mariadb"):
+				frappe.throw(_("Row {0}: a filer needs MariaDB on {1}.").format(row.idx, row.machine))
 
 			if row.service != "worker" and not row.port:
 				frappe.throw(_("Row {0}: {1} needs the port it listens on.").format(row.idx, row.service))

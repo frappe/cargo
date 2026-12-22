@@ -1,28 +1,56 @@
 # Copyright (c) 2026, Aradhya-Tripathi and contributors
 # For license information, please see license.txt
 
-import zlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import frappe
 from frappe.model.document import Document
 
-from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import CONF
+from cargo.atlas_client import host_port
+from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import CONF, GALERA_PORT
 
 if TYPE_CHECKING:
 	from cargo.object_storage.doctype.seaweedfs_cluster.seaweedfs_cluster import SeaweedFSCluster
 
-# Config files each service needs besides its unit: (path, template, mode). Files holding a
-# secret are readable by the seaweedfs group only.
+
+@dataclass(frozen=True)
+class ConfigFile:
+	"""A file Cargo writes on a machine, rendered from a template in conf/seaweedfs."""
+
+	path: str
+	template: str
+	# Files holding a secret are readable by the seaweedfs group only.
+	mode: str = "644"
+
+	def render(self, context: dict) -> str:
+		# nosemgrep: frappe-ssti -- templates are fixed files shipped with the app.
+		return frappe.render_template(f"cargo/{CONF}/{self.template}", context, is_path=True)
+
+
+# Config files each service needs besides its unit.
 CONFIG_FILES = {
-	"filer": [("/etc/seaweedfs/filer.toml", f"cargo/{CONF}/filer.toml", "640")],
-	"s3": [("/etc/seaweedfs/s3.json", f"cargo/{CONF}/s3.json", "640")],
-	"admin": [
-		("/etc/seaweedfs/admin.toml", f"cargo/{CONF}/admin.toml", "640"),
-		("/etc/seaweedfs/admin.env", f"cargo/{CONF}/admin.env", "640"),
+	"filer": [
+		ConfigFile(path="/etc/seaweedfs/filer.toml", template="filer.toml", mode="640"),
 	],
-	"mariadb": [("/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", f"cargo/{CONF}/mariadb.cnf", "644")],
+	"s3": [
+		ConfigFile(path="/etc/seaweedfs/s3.json", template="s3.json", mode="640"),
+	],
+	"admin": [
+		ConfigFile(path="/etc/seaweedfs/admin.toml", template="admin.toml", mode="640"),
+		ConfigFile(path="/etc/seaweedfs/admin.env", template="admin.env", mode="640"),
+	],
+	"mariadb": [
+		ConfigFile(path="/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf", template="mariadb.cnf"),
+	],
+	"arbitrator": [
+		ConfigFile(path="/etc/default/garb", template="garb"),
+		ConfigFile(path="/etc/systemd/system/garb.service.d/restart.conf", template="garb-restart.conf"),
+	],
 }
+# Units the packages ship; Cargo only writes their config. Every other service runs Cargo's
+# seaweedfs-<service>.service.
+PACKAGE_UNITS = {"mariadb": "mariadb.service", "arbitrator": "garb.service"}
 
 
 class SeaweedFSClusterService(Document):
@@ -42,29 +70,36 @@ class SeaweedFSClusterService(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		port: DF.Int
-		service: DF.Literal["master", "filer", "s3", "volume", "mariadb", "admin", "worker"]
+		service: DF.Literal["master", "filer", "s3", "volume", "mariadb", "admin", "worker", "arbitrator"]
 		status: DF.Literal["Unknown", "Active", "Inactive", "Failed"]
-		unit: DF.Data
+
 	# end: auto-generated types
+	@property
+	def unit(self) -> str:
+		return PACKAGE_UNITS.get(self.service, f"seaweedfs-{self.service}.service")
 
 	@property
-	def templates(self) -> list[tuple[str, str, str]]:
-		"""(path, template, mode) of every file this service needs: its unit, unless its package
-		ships one, then its config files."""
-		templates = []
-		if self.service != "mariadb":
-			# Mariadb DB unit is managed by mariadb itself
-			templates.append(
-				(f"/etc/systemd/system/{self.unit}", f"cargo/{CONF}/units/{self.service}.service", "644")
+	def is_packaged(self) -> bool:
+		"""Its package ships its unit, and it does not run `weed`."""
+		return self.service in PACKAGE_UNITS
+
+	@property
+	def config_files(self) -> list[ConfigFile]:
+		"""Every file this service needs: its unit, unless its package ships one, then its config."""
+		config_files = []
+		# If units are not shipped we will handle those units.
+		if not self.is_packaged:
+			config_files.append(
+				ConfigFile(path=f"/etc/systemd/system/{self.unit}", template=f"units/{self.service}.service")
 			)
-		# The reamining config files that need to go with this service
-		templates.extend(CONFIG_FILES.get(self.service, []))
-		return templates
+		config_files.extend(CONFIG_FILES.get(self.service, []))
+		return config_files
 
 	@property
 	def directories(self) -> list[str]:
-		"""Where this service keeps its data. MariaDB keeps its own, in /var/lib/mysql."""
-		if self.service == "mariadb":
+		"""Where this service keeps its data. MariaDB keeps its own, in /var/lib/mysql; the
+		arbitrator keeps none."""
+		if self.is_packaged:
 			return []
 
 		if self.directory:
@@ -94,7 +129,8 @@ class SeaweedFSClusterService(Document):
 				)
 			case "filer":
 				context["masters"] = cluster.get_endpoints("master")
-				context["mariadb_host"] = cluster.mariadb_host
+				# The filer only runs where MariaDB does, and uses that node.
+				context["mariadb_host"] = context["address"]
 				context["mariadb_password"] = cluster.get_password("mariadb_password")
 				context["ssd_replication"] = cluster.ssd_replication
 			case "s3":
@@ -109,7 +145,10 @@ class SeaweedFSClusterService(Document):
 			case "worker":
 				context["admin"] = cluster.get_endpoints("admin")
 			case "mariadb":
-				# Stable per machine and unique within the cluster, as replication needs; never 0.
-				context["server_id"] = zlib.crc32(self.machine.encode()) % 4294967295 + 1
-				context["read_only"] = self.machine != cluster.mariadb_primary
+				context["cluster_name"] = cluster.name
+				context["galera_nodes"] = cluster.galera_nodes
+				context["node_address"] = host_port(context["address"], GALERA_PORT)
+			case "arbitrator":
+				context["cluster_name"] = cluster.name
+				context["galera_nodes"] = cluster.galera_nodes
 		return context
