@@ -16,7 +16,9 @@ wsrep_provider = /usr/lib/galera/libgalera_smm.so
 wsrep_cluster_name = {{ cluster_name }}
 wsrep_cluster_address = gcomm://{{ galera_nodes }}
 wsrep_node_address = {{ node_address }}
+wsrep_provider_options = "gcache.size=10G;gcache.recover=yes"
 wsrep_sst_method = mariabackup
 wsrep_sst_auth = mysql:
+wsrep_sync_wait = 1
 {#- Both filers write; a single statement that loses a write conflict is retried, not failed. #}
 wsrep_retry_autocommit = 4

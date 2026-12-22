@@ -591,6 +591,20 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertIn("wsrep_sst_method = mariabackup", config)
 		self.assertIn("wsrep_sst_auth = mysql:", config)
 
+	def test_a_rejoining_node_keeps_enough_gcache_for_incremental_recovery(self):
+		self.galera_layout()
+
+		config = self.files(self.ssd)["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"][1]
+
+		self.assertIn('wsrep_provider_options = "gcache.size=10G;gcache.recover=yes"', config)
+
+	def test_reads_wait_until_galera_has_applied_replicated_writes(self):
+		self.galera_layout()
+
+		config = self.files(self.ssd)["/etc/mysql/mariadb.conf.d/90-seaweedfs.cnf"][1]
+
+		self.assertIn("wsrep_sync_wait = 1", config)
+
 	def test_the_first_node_starts_the_cluster_and_the_other_joins_it(self):
 		first = self.set_up(self.ssd)
 		second = self.set_up(self.ssds[1])
