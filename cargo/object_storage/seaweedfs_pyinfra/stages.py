@@ -27,6 +27,14 @@ VECTOR_SHA256 = {
 	"arm64": "5779afdc9abf08373c09b6656c933c8e1da34926c9b646cd80e76d96d7d64133",
 }
 VECTOR_FILES = Path(__file__).parents[1] / "conf" / "seaweedfs" / "vector"
+METRICS_PORTS = {
+	"master": 9324,
+	"volume": 9325,
+	"filer": 9326,
+	"s3": 9327,
+	"worker": 9328,
+	"admin": 9329,
+}
 ADMIN_LOGIN = "/etc/seaweedfs/admin.login"
 ADMIN_SCRIPT_CONFIG = "/etc/seaweedfs/admin_script.json"
 GRASTATE = "/var/lib/mysql/grastate.dat"
@@ -72,8 +80,9 @@ def install_seaweedfs(version: str) -> OperationMeta:
 	)
 
 
-def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> None:
-	"""Vector, its first Datum token and the daily renewal, then Vector itself. A rerun restarts it."""
+def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str, services: list[str]) -> None:
+	"""Vector, then the script and daily timer that fetch its Datum token, then its config. Vector
+	starts, or restarts on a rerun."""
 	architecture = ARCHITECTURES[host.get_fact(Arch)]
 	package = f"vector_{VECTOR_VERSION}-1_{architecture}.deb"
 	package_path = f"/var/cache/cargo/{package}"
@@ -102,12 +111,14 @@ def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> N
 		("datum-refresh", "/usr/local/bin/datum-refresh", "755"),
 		("datum-refresh.service", "/etc/systemd/system/datum-refresh.service", "644"),
 		("datum-refresh.timer", "/etc/systemd/system/datum-refresh.timer", "644"),
+		("vector.conf", "/etc/systemd/system/vector.service.d/datum.conf", "644"),
 	):
 		files.put(
 			name=f"Install {source}",
 			src=str(VECTOR_FILES / source),
 			dest=destination,
 			mode=mode,
+			create_remote_dir=True,
 		)
 	systemd.service(
 		name="Fetch the first Datum token",
@@ -122,6 +133,19 @@ def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> N
 		running=True,
 		enabled=True,
 		daemon_reload=True,
+	)
+
+	endpoints = [
+		f"http://{host_port(host.name, METRICS_PORTS[service])}/metrics"
+		for service in services
+		if service in METRICS_PORTS
+	]
+	files.template(
+		name="Write Vector's config",
+		src=str(VECTOR_FILES / "vector.yaml"),
+		dest="/etc/vector/vector.yaml",
+		mode="644",
+		endpoints=endpoints,
 	)
 	systemd.service(
 		name="Start Vector",
