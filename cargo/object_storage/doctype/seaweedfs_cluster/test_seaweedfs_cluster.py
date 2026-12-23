@@ -460,7 +460,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 		self.assertEqual(list(ran), ["install_seaweedfs", "install_vector", "start_services"])
 
-	def test_vector_and_its_token_refresh_timer_are_installed(self):
+	def test_vector_starts_after_its_first_token_and_refresh_timer(self):
 		with (
 			patch.object(stages, "host") as host,
 			patch.object(stages.files, "directory") as directory,
@@ -469,7 +469,7 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			patch.object(stages.apt, "deb") as install,
 			patch.object(stages.systemd, "service") as service,
 		):
-			host.get_fact.side_effect = ["x86_64", {"vector.service": False}]
+			host.get_fact.return_value = "x86_64"
 			stages.install_vector("unique-seaweedfs-token", "https://cargo.test", "http://datum.test")
 
 		directory.assert_any_call(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
@@ -498,12 +498,6 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 			[call.kwargs for call in service.call_args_list],
 			[
 				{
-					"name": "Leave Vector inactive until Datum authentication is configured",
-					"service": "vector.service",
-					"running": False,
-					"enabled": False,
-				},
-				{
 					"name": "Fetch the first Datum token",
 					"service": "datum-refresh.service",
 					"running": True,
@@ -517,22 +511,15 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 					"enabled": True,
 					"daemon_reload": True,
 				},
+				{
+					"name": "Start Vector",
+					"service": "vector.service",
+					"running": True,
+					"restarted": True,
+					"enabled": True,
+				},
 			],
 		)
-
-	def test_reinstalling_the_timer_keeps_an_enabled_vector_running(self):
-		with (
-			patch.object(stages, "host") as host,
-			patch.object(stages.files, "directory"),
-			patch.object(stages.files, "download"),
-			patch.object(stages.files, "put"),
-			patch.object(stages.apt, "deb"),
-			patch.object(stages.systemd, "service") as service,
-		):
-			host.get_fact.side_effect = ["x86_64", {"vector.service": True}]
-			stages.install_vector("machine-token", "https://cargo.test", "http://datum.test")
-
-		self.assertNotIn("vector.service", [call.kwargs["service"] for call in service.call_args_list])
 
 	def test_each_machine_gets_its_own_token_and_refresh_timer(self):
 		module = seaweedfs_cluster.__name__

@@ -11,7 +11,6 @@ from urllib.parse import urlencode
 from pyinfra import host
 from pyinfra.api.operation import OperationMeta
 from pyinfra.facts.server import Arch
-from pyinfra.facts.systemd import SystemdEnabled
 from pyinfra.operations import apt, files, mysql, server, systemd
 
 from cargo.atlas_client import host_port
@@ -74,11 +73,8 @@ def install_seaweedfs(version: str) -> OperationMeta:
 
 
 def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> None:
+	"""Vector, its first Datum token and the daily renewal, then Vector itself. A rerun restarts it."""
 	architecture = ARCHITECTURES[host.get_fact(Arch)]
-	# Enabled, not active: a configured Vector that is crash-looping must not be disabled by a rerun.
-	vector_was_enabled = host.get_fact(SystemdEnabled, services=["vector.service"]).get(
-		"vector.service", False
-	)
 	package = f"vector_{VECTOR_VERSION}-1_{architecture}.deb"
 	package_path = f"/var/cache/cargo/{package}"
 	files.directory(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
@@ -113,13 +109,6 @@ def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> N
 			dest=destination,
 			mode=mode,
 		)
-	if not vector_was_enabled:
-		systemd.service(
-			name="Leave Vector inactive until Datum authentication is configured",
-			service="vector.service",
-			running=False,
-			enabled=False,
-		)
 	systemd.service(
 		name="Fetch the first Datum token",
 		service="datum-refresh.service",
@@ -133,6 +122,13 @@ def install_vector(machine_token: str, cargo_url: str, datum_endpoint: str) -> N
 		running=True,
 		enabled=True,
 		daemon_reload=True,
+	)
+	systemd.service(
+		name="Start Vector",
+		service="vector.service",
+		running=True,
+		restarted=True,
+		enabled=True,
 	)
 
 
