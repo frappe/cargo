@@ -370,16 +370,14 @@ class SeaweedFSCluster(PipelineBuilder):
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)
 	def install_vector(self, machine: str) -> None:
-		machine_doc = frappe.get_doc("Machine", machine)
-		machine_token = generate_machine_token(machine)
 		settings: CargoSettings = frappe.get_cached_doc("Cargo Settings")
-		datum_endpoint = frappe.get_single("Datum Server").service_endpoint
 		run_stage(
-			machine_doc,
+			frappe.get_doc("Machine", machine),
 			stages.install_vector,
-			machine_token,
+			generate_machine_token(machine),
 			settings.cargo_url,
-			datum_endpoint,
+			frappe.get_single("Datum Server").service_endpoint,
+			[service.service for service in self.get_machine_services(machine)],
 		)
 
 	@task(queue="long", timeout=STAGE_TIMEOUT_SECONDS)

@@ -432,7 +432,12 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		self.assertEqual(ran["install_seaweedfs"][1:], (self.cluster.seaweedfs_version,))
 		self.assertEqual(
 			ran["install_vector"][1:],
-			("machine-token", "http://cargo.test", "http://internal-telemetry-svc.example.test"),
+			(
+				"machine-token",
+				"http://cargo.test",
+				"http://internal-telemetry-svc.example.test",
+				[service.service for service in self.cluster.get_machine_services(self.ssd)],
+			),
 		)
 
 	def test_an_hdd_machine_runs_only_the_arbitrator_of_galera(self):
@@ -460,17 +465,24 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 
 		self.assertEqual(list(ran), ["install_seaweedfs", "install_vector", "start_services"])
 
-	def test_vector_starts_after_its_first_token_and_refresh_timer(self):
+	def test_vector_starts_with_its_config_after_its_first_token_and_refresh_timer(self):
 		with (
 			patch.object(stages, "host") as host,
 			patch.object(stages.files, "directory") as directory,
 			patch.object(stages.files, "download") as download,
 			patch.object(stages.files, "put") as put,
 			patch.object(stages.apt, "deb") as install,
+			patch.object(stages.files, "template") as template,
 			patch.object(stages.systemd, "service") as service,
 		):
 			host.get_fact.return_value = "x86_64"
-			stages.install_vector("unique-seaweedfs-token", "https://cargo.test", "http://datum.test")
+			host.name = "10.0.0.5"
+			stages.install_vector(
+				"unique-seaweedfs-token",
+				"https://cargo.test",
+				"http://datum.test",
+				["master", "garb", "volume"],
+			)
 
 		directory.assert_any_call(name="Create Cargo's package cache", path="/var/cache/cargo", mode="755")
 		directory.assert_any_call(
@@ -493,6 +505,13 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 		)
 		self.assertIn(
 			"DATUM_ENDPOINT=http://datum.test", written["/etc/vector/datum-refresh.env"]["src"].getvalue()
+		)
+		self.assertIn("/etc/systemd/system/vector.service.d/datum.conf", written)
+		template.assert_called_once()
+		self.assertEqual(template.call_args.kwargs["dest"], "/etc/vector/vector.yaml")
+		self.assertEqual(
+			template.call_args.kwargs["endpoints"],
+			["http://10.0.0.5:9324/metrics", "http://10.0.0.5:9325/metrics"],
 		)
 		self.assertEqual(
 			[call.kwargs for call in service.call_args_list],
@@ -541,12 +560,14 @@ class IntegrationTestSeaweedFSMachineSetup(IntegrationTestCase):
 					f"token-for-{self.ssd}",
 					"http://cargo.test",
 					"http://internal-telemetry-svc.example.test",
+					[service.service for service in self.cluster.get_machine_services(self.ssd)],
 				),
 				(
 					stages.install_vector,
 					f"token-for-{self.hdd}",
 					"http://cargo.test",
 					"http://internal-telemetry-svc.example.test",
+					[service.service for service in self.cluster.get_machine_services(self.hdd)],
 				),
 			],
 		)
