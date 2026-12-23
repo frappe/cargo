@@ -119,24 +119,40 @@ class IntegrationTestServiceCertificate(IntegrationTestCase):
 	def test_renewing_issues_then_adds_it_to_the_serving_machines(self):
 		certificate = self.add_certificate("object-storage", expires_in_days=10)
 		proxy = Mock()
+		seaweedfs_cluster = Mock()
 		proxy.add_certificate_to_machines.side_effect = lambda added: self.assertEqual(
 			added.certificate, "certificate-pem"
 		)
 
 		with (
 			patch.object(ServiceCertificate, "proxy", new_callable=PropertyMock, return_value=proxy),
+			patch.object(
+				ServiceCertificate,
+				"seaweedfs_cluster",
+				new_callable=PropertyMock,
+				return_value=seaweedfs_cluster,
+				create=True,
+			),
 			patch(f"{MODULE}.LetsEncrypt") as letsencrypt,
 		):
 			letsencrypt.return_value.issue_certificate.return_value = ISSUED
 			certificate.renew()
 
 		proxy.add_certificate_to_machines.assert_called_once_with(certificate)
+		seaweedfs_cluster.on_certificate_renewal.assert_called_once_with(certificate)
 
 	def test_a_service_that_is_not_active_is_skipped(self):
 		certificate = self.add_certificate("object-storage", expires_in_days=10)
 
 		with (
 			patch.object(ServiceCertificate, "proxy", new_callable=PropertyMock, return_value=None),
+			patch.object(
+				ServiceCertificate,
+				"seaweedfs_cluster",
+				new_callable=PropertyMock,
+				return_value=None,
+				create=True,
+			),
 			patch(f"{MODULE}.LetsEncrypt") as letsencrypt,
 		):
 			certificate.renew()

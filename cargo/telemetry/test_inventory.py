@@ -15,12 +15,18 @@ class IntegrationTestMachineInventory(IntegrationTestCase):
 		self.addCleanup(frappe.db.rollback, save_point="machine_inventory_test")
 		self.enterContext(patch("cargo.telemetry.inventory.get_cargo_vm", return_value="cargo-vm"))
 
-	def add_machine(self, vm_id: str, status: str, reference_doctype: str = "Object Storage Cluster"):
+	def add_machine(
+		self,
+		vm_id: str | None,
+		status: str,
+		reference_doctype: str = "Object Storage Cluster",
+		name: str | None = None,
+	):
 		# Only the row counts here, so the test skips the provisioning that a real machine runs on insert.
 		frappe.get_doc(
 			{
 				"doctype": "Machine",
-				"name": vm_id,
+				"name": name or vm_id,
 				"vm_id": vm_id,
 				"role": "storage",
 				"status": status,
@@ -49,6 +55,14 @@ class IntegrationTestMachineInventory(IntegrationTestCase):
 		self.add_machine("vm-telemetry", "Running", reference_doctype="Datum Server")
 
 		self.assertNotIn("cluster", self.labels_of("vm-telemetry"))
+
+	def test_a_generic_machine_is_listed_by_its_own_name(self):
+		self.add_machine(None, "Running", reference_doctype="SeaweedFS Cluster", name="SWC-0001-hdd-0001")
+
+		self.assertEqual(
+			self.labels_of("SWC-0001-hdd-0001"),
+			{"machine": "SWC-0001-hdd-0001", "role": "storage", "cluster": "cluster-a"},
+		)
 
 	def test_the_vm_of_cargo_is_listed_with_the_role_cargo(self):
 		self.assertEqual(self.labels_of("cargo-vm"), {"machine": "cargo-vm", "role": "cargo"})

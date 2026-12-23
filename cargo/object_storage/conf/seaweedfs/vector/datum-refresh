@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+
+ENV_FILE=/etc/vector/datum.env
+MACHINE_TOKEN_FILE=/etc/vector/cargo-machine-token
+
+: "${CARGO_URL:?CARGO_URL is required}"
+: "${DATUM_ENDPOINT:?DATUM_ENDPOINT is required}"
+
+machine_token=$(<"$MACHINE_TOKEN_FILE")
+response=$(curl -fsS --max-time 30 -H "Accept: application/json" \
+	-H "X-Cargo-Machine-Token: $machine_token" \
+	"${CARGO_URL%/}/api/method/cargo.api.telemetry.datum_token")
+token=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["message"]["token"])' <<<"$response")
+
+install -d -m 755 /etc/vector
+[ -f "$ENV_FILE" ] || install -m 600 /dev/null "$ENV_FILE"
+next=$(mktemp "$ENV_FILE.XXXXXX")
+{
+	echo "DATUM_ENDPOINT=${DATUM_ENDPOINT%/}"
+	echo "DATUM_TOKEN=$token"
+	grep -v -e '^DATUM_ENDPOINT=' -e '^DATUM_TOKEN=' "$ENV_FILE" || true
+} > "$next"
+chmod 600 "$next"
+
+if cmp -s "$next" "$ENV_FILE"; then
+	rm -f "$next"
+	exit 0
+fi
+
+mv "$next" "$ENV_FILE"
+if systemctl is-active --quiet vector; then
+	systemctl restart vector
+fi

@@ -20,6 +20,7 @@ repos:
       - id: check-toml
         exclude: "^cargo/object_storage/conf/"
       - id: check-yaml
+        exclude: "^cargo/object_storage/conf/"
       - id: debug-statements
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

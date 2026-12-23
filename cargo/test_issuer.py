@@ -12,6 +12,7 @@ from cargo.issuer import (
 	MACHINE_AUDIENCE,
 	generate_machine_token,
 	get_merged_jwks,
+	get_signing_key,
 	initialize_signing_key,
 	issue_datum_token,
 	verify_machine_token,
@@ -78,23 +79,39 @@ class IntegrationTestIssuer(IntegrationTestCase):
 			with self.assertRaises(ConnectionError):
 				get_merged_jwks()
 
-	def verify(self, token: str, status: str = "Running", vm_id: str = "vm-storage") -> str:
+	def verify(self, token: str, status: str = "Running", vm_id: str | None = "vm-storage") -> str:
 		machine = frappe._dict(status=status, vm_id=vm_id)
 		with patch("cargo.issuer.frappe.db.get_value", return_value=machine):
 			return verify_machine_token(token)
 
 	def test_a_running_machine_gets_its_virtual_machine(self):
-		self.assertEqual(
-			self.verify(generate_machine_token("OSC-0001-storage-0001", "vm-storage")), "vm-storage"
-		)
+		self.assertEqual(self.verify(generate_machine_token("OSC-0001-storage-0001")), "vm-storage")
 
 	def test_a_machine_that_is_not_running_is_refused(self):
 		with self.assertRaises(frappe.AuthenticationError):
-			self.verify(generate_machine_token("OSC-0001-storage-0001", "vm-storage"), status="Terminated")
+			self.verify(generate_machine_token("OSC-0001-storage-0001"), status="Terminated")
 
-	def test_a_token_for_another_virtual_machine_is_refused(self):
-		with self.assertRaises(frappe.AuthenticationError):
-			self.verify(generate_machine_token("OSC-0001-storage-0001", "vm-other"))
+	def test_a_token_issued_with_a_virtual_machine_claim_still_verifies(self):
+		key, key_id = get_signing_key()
+		token = jwt.encode(
+			{
+				"iss": f"cargo:{REGION_ID}",
+				"sub": "OSC-0001-storage-0001",
+				"aud": MACHINE_AUDIENCE,
+				"iat": 0,
+				"virtual_machine": "vm-storage",
+			},
+			key,
+			algorithm="EdDSA",
+			headers={"kid": key_id},
+		)
+
+		self.assertEqual(self.verify(token), "vm-storage")
+
+	def test_a_running_generic_machine_gets_its_own_machine_name(self):
+		token = generate_machine_token("SWC-0001-hdd-0001")
+
+		self.assertEqual(self.verify(token, vm_id=None), "SWC-0001-hdd-0001")
 
 	def test_a_datum_token_is_not_a_machine_token(self):
 		with self.assertRaises(frappe.AuthenticationError):

@@ -1,0 +1,9 @@
+[Unit]
+Description=Fetch this SeaweedFS machine's Datum token from Cargo
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/vector/datum-refresh.env
+ExecStart=/usr/local/bin/datum-refresh
