@@ -1,0 +1,6 @@
+{#-
+  Read by the package's garb.service through garb-systemd: the Galera arbitrator, the third vote
+  for the two MariaDB machines. It keeps no data.
+-#}
+GALERA_NODES="{{ galera_nodes }}"
+GALERA_GROUP="{{ cluster_name }}"

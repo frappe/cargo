@@ -1,4 +1,4 @@
-{#- The filer's metadata store: MariaDB through the stable name that follows the primary. -#}
+{#- The filer's metadata store: the Galera node on its own machine. -#}
 [mysql2]
 enabled = true
 createTable = """

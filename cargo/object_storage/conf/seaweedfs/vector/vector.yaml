@@ -1,0 +1,29 @@
+# Scrapes every SeaweedFS service on this machine each minute and sends its series to Datum.
+sources:
+  seaweedfs:
+    type: prometheus_scrape
+    endpoints:
+{%- for endpoint in endpoints %}
+      - "{{ endpoint }}"
+{%- endfor %}
+    scrape_interval_secs: 60
+
+transforms:
+  # Each service also exports Go runtime and process series, which no reader uses.
+  seaweedfs_series:
+    type: filter
+    inputs: [seaweedfs]
+    condition: starts_with(string!(.name), "SeaweedFS_")
+
+sinks:
+  datum:
+    type: prometheus_remote_write
+    inputs: [seaweedfs_series]
+    endpoint: "${DATUM_ENDPOINT}/v1/ingest/remote"
+    auth:
+      strategy: bearer
+      token: "${DATUM_TOKEN}"
+    batch:
+      timeout_secs: 30
+    healthcheck:
+      enabled: false

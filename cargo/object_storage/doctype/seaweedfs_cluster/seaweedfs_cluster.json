@@ -12,6 +12,8 @@
   "column_break_replication",
   "hdd_replication",
   "hdd_erasure_coding",
+  "uploads_on_hdd",
+  "uploads_frozen",
   "tiering_section",
   "move_to_hdd",
   "move_full_percent",
@@ -24,10 +26,7 @@
   "maintenance_section",
   "maintenance_interval_minutes",
   "credentials_section",
-  "mariadb_host",
-  "mariadb_primary",
   "mariadb_password",
-  "mariadb_replication_password",
   "admin_password",
   "column_break_credentials",
   "s3_access_key",
@@ -49,7 +48,7 @@
    "reqd": 1
   },
   {
-   "default": "4.56",
+   "default": "4.57",
    "description": "Release tag installed on every machine, from github.com/seaweedfs/seaweedfs/releases",
    "fieldname": "seaweedfs_version",
    "fieldtype": "Data",
@@ -86,6 +85,22 @@
    "fieldname": "hdd_erasure_coding",
    "fieldtype": "Check",
    "label": "Erasure Code HDD Volumes"
+  },
+  {
+   "default": "0",
+   "description": "New uploads go to hdd while an ssd machine is down; set by Redirect Uploads to HDD",
+   "fieldname": "uploads_on_hdd",
+   "fieldtype": "Check",
+   "label": "Uploads on HDD",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Every new upload is refused with AccessDenied; set by Freeze Uploads",
+   "fieldname": "uploads_frozen",
+   "fieldtype": "Check",
+   "label": "Uploads Frozen",
+   "read_only": 1
   },
   {
    "fieldname": "tiering_section",
@@ -165,30 +180,10 @@
    "label": "Credentials"
   },
   {
-   "description": "The stable name that points at the MariaDB primary; filers follow it across a failover",
-   "fieldname": "mariadb_host",
-   "fieldtype": "Data",
-   "label": "MariaDB Host"
-  },
-  {
-   "description": "The machine whose MariaDB takes writes; the others replicate it. The first MariaDB machine, until a failover moves it",
-   "fieldname": "mariadb_primary",
-   "fieldtype": "Link",
-   "label": "MariaDB Primary",
-   "options": "Machine",
-   "read_only": 1
-  },
-  {
    "description": "For the seaweedfs user on the seaweedfs database. Generated when the cluster is created",
    "fieldname": "mariadb_password",
    "fieldtype": "Password",
    "label": "MariaDB Password"
-  },
-  {
-   "description": "For the replication user the secondary MariaDB copies the primary with. Generated when the cluster is created",
-   "fieldname": "mariadb_replication_password",
-   "fieldtype": "Password",
-   "label": "MariaDB Replication Password"
   },
   {
    "description": "For the admin UI's admin user. Generated when the cluster is created",
@@ -248,7 +243,7 @@
    "link_fieldname": "linked_docname"
   }
  ],
- "modified": "2026-12-21 19:00:00.000000",
+ "modified": "2026-12-22 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Object Storage",
  "name": "SeaweedFS Cluster",

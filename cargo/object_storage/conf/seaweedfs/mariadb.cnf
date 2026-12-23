@@ -1,17 +1,24 @@
 {#-
-  Read after Debian's own settings. Both ssd machines keep a binlog, so either can be promoted
-  when the other fails. A new replica replays the primary's binlog from the start, so it is kept
-  for 14 days; a replica added later than that needs a copy of the data first. The replica only
-  takes writes from replication.
+  Read after Debian's own settings. Both ssd machines hold the whole database and take writes;
+  Galera copies each commit to the other before it returns. With the arbitrator they are three
+  votes, so either ssd can go down and the other keeps working. A node that comes back catches
+  up by itself, with only the writes it missed or a full copy through mariabackup.
 -#}
 [mysqld]
 bind-address = {{ address }}
-server-id = {{ server_id }}
-log_bin = mariadb-bin
 binlog_format = ROW
-log_slave_updates = ON
-gtid_strict_mode = ON
-expire_logs_days = 14
-{% if read_only -%}
-read_only = ON
-{% endif -%}
+default_storage_engine = InnoDB
+innodb_autoinc_lock_mode = 2
+
+[galera]
+wsrep_on = ON
+wsrep_provider = /usr/lib/galera/libgalera_smm.so
+wsrep_cluster_name = {{ cluster_name }}
+wsrep_cluster_address = gcomm://{{ galera_nodes }}
+wsrep_node_address = {{ node_address }}
+wsrep_provider_options = "gcache.size=10G;gcache.recover=yes"
+wsrep_sst_method = mariabackup
+wsrep_sst_auth = mysql:
+wsrep_sync_wait = 1
+{#- Both filers write; a single statement that loses a write conflict is retried, not failed. #}
+wsrep_retry_autocommit = 4
